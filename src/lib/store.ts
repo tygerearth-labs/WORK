@@ -149,32 +149,36 @@ function migrateSalesImports(db: DB): boolean {
   }
   // koreksi stock bag masa lalu: penjualan bag lama yang belum pernah motong stock real
   if (repairBagStock(db)) changed = true
-  // rebuild history scan: entri MASUK/SCAN di histLog dibangun ulang dari scanLog
-  // (dedupe by srcId) supaya halaman History & Analisa selalu bisa direkonsiliasi
-  // dengan barang yang benar-benar discan — walau datanya dari backup lama yang
-  // tidak menyertakan histLog
+  // rebuild history scan: entri MASUK scan/upload di histLog DIBUANG lalu dibangun
+  // ulang dari scanLog (sumber tunggal) — entri salah dari builder lama ikut terbuang,
+  // halaman History & Analisa selalu bisa direkonsiliasi dgn barang yang benar-benar
+  // discan, termasuk setelah restore backup lama
   if (rebuildHistFromScanLog(db)) changed = true
   return changed
 }
 
 /**
- * Rebuild ledger history untuk entri scan masuk: tiap entri scanLog yang belum
- * punya padanan di histLog (berdasarkan srcId) ditambahkan sebagai MASUK/SCAN
- * berstatus DITERIMA (scan = langsung diterima masuk stock real). Idempoten —
- * aman dipanggil tiap kali DB dimuat. Mengembalikan true bila ada yang ditambahkan.
+ * Rebuild ledger history untuk entri scan/upload masuk — REPLACE, bukan tambah.
+ * SEMUA entri histLog reason SCAN/UPLOAD dibuang lalu dibangun ulang dari scanLog
+ * (sumber tunggal: scan barcode & upload Excel masuk sama-sama menulis scanLog dgn
+ * srcId). Versi lama fungsi ini hanya MENAMBAH entri yang belum ada (dedupe by
+ * srcId) — entri salah dari builder versi sebelumnya menempel selamanya dan membuat
+ * "Barang Masuk" History menampilkan angka lampau yang salah (kasus 4.630).
+ * Ref & reason asli (mis. nama file upload) diwariskan dari entri lama yang cocok.
+ * Idempoten: kalau hasil rebuild identik dengan kondisi sekarang, tidak ada tulis.
  */
 function rebuildHistFromScanLog(db: DB): boolean {
   db.histLog ??= []
-  const have = new Set(db.histLog.map((h) => h.srcId).filter(Boolean))
-  let added = 0
-  for (const e of db.scanLog) {
-    if (have.has(e.id)) continue
-    db.histLog.push({
+  const isMasukScan = (h: HistEntry) => h.reason === 'SCAN' || h.reason === 'UPLOAD'
+  const prevBySrc = new Map(db.histLog.filter((h) => h.srcId).map((h) => [h.srcId as string, h]))
+  const want: HistEntry[] = db.scanLog.map((e) => {
+    const p = prevBySrc.get(e.id)
+    return {
       id: `rb-${e.id}`,
       ts: e.ts,
       date: dayBangkok(e.ts),
       type: 'MASUK',
-      reason: 'SCAN',
+      reason: p?.reason === 'UPLOAD' ? 'UPLOAD' : 'SCAN',
       barcode: e.barcode,
       artikel: e.artikel,
       sizeCode: e.sizeCode,
@@ -184,16 +188,21 @@ function rebuildHistFromScanLog(db: DB): boolean {
       receivedAt: e.ts,
       receivedDate: dayBangkok(e.ts),
       srcId: e.id,
-      ref: 'SCAN MASUK',
+      ref: p?.ref ?? 'SCAN MASUK',
       dept: e.dept,
       deptDetail: e.deptDetail,
       hjp: e.hjp,
       modul: e.modul,
-    })
-    added++
-  }
-  if (added === 0) return false
-  if (db.histLog.length > HIST_MAX) db.histLog = db.histLog.slice(-HIST_MAX)
+    }
+  })
+  // idempoten: bandingkan sidik jari (srcId, qty, tanggal) entri scan sekarang vs hasil rebuild
+  const sig = (h: HistEntry) => `${h.srcId ?? h.id}\u0001${h.qty}\u0001${h.receivedDate || h.date}`
+  const cur = db.histLog.filter(isMasukScan)
+  if (cur.length === want.length && cur.map(sig).sort().join('|') === want.map(sig).sort().join('|')) return false
+  const rest = db.histLog.filter((h) => !isMasukScan(h))
+  let merged = [...rest, ...want].sort((a, b) => a.ts.localeCompare(b.ts))
+  if (merged.length > HIST_MAX) merged = merged.slice(-HIST_MAX)
+  db.histLog = merged
   return true
 }
 
