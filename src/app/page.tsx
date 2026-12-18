@@ -62,7 +62,13 @@ export default function DashboardPage() {
         <StatCard label="Stock Global (Q)" value={data ? angka(data.master.qty) : '-'} sub="total qty MASTER STOCK" />
         <StatCard label="Stock Real Pop Up" value={data ? angka(data.stock.qty) : '-'} sub={`${data ? angka(data.stock.rows) : 0} baris artikel+size${data && data.stock.adjust ? ` · adjust ${data.stock.adjust > 0 ? '+' : ''}${angka(data.stock.adjust)}` : ''}`} tone="blue" />
         <StatCard label="Stock Keluar" value={data ? angka(data.stockOut.qty) : '-'} sub={`${angka(data?.stockOut.todayQty || 0)} pcs hari ini · scan SJ/retur`} tone="amber" />
-        <StatCard label="Scan Hari Ini" value={data ? angka(data.scan.todayQty) : '-'} sub={`${data?.scan.todayCount || 0} kali scan`} tone="green" />
+        <StatCard
+          label="Total Scan Masuk (patokan)"
+          value={data ? angka(data.stock.masukTotal) : '-'}
+          sub="Σ barang masuk di Stock Real — patokan sejati, tidak terpengaruh batas log scan"
+          tone="green"
+        />
+        <StatCard label="Scan Hari Ini (log)" value={data ? angka(data.scan.todayQty) : '-'} sub={`${data?.scan.todayCount || 0} kali scan pada log`} />
         <StatCard label="Netto Produk" value={data ? rupiah(data.sales.omzetProduk) : '-'} sub={`${angka(data?.sales.qtyProduk || 0)} pcs diluar SPBOND`} tone="red" />
         <StatCard label="Netto Spbond" value={data ? rupiah(data.sales.omzetBag) : '-'} sub={`${angka(data?.sales.qtyBag || 0)} pcs SPBOND`} tone="amber" />
         <StatCard label="Dikurangi dari Stock" value={data ? angka(data.sales.appliedQty) : '-'} sub="pcs dari import yang sudah diterapkan" />

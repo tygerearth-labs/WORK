@@ -149,7 +149,52 @@ function migrateSalesImports(db: DB): boolean {
   }
   // koreksi stock bag masa lalu: penjualan bag lama yang belum pernah motong stock real
   if (repairBagStock(db)) changed = true
+  // rebuild history scan: entri MASUK/SCAN di histLog dibangun ulang dari scanLog
+  // (dedupe by srcId) supaya halaman History & Analisa selalu bisa direkonsiliasi
+  // dengan barang yang benar-benar discan — walau datanya dari backup lama yang
+  // tidak menyertakan histLog
+  if (rebuildHistFromScanLog(db)) changed = true
   return changed
+}
+
+/**
+ * Rebuild ledger history untuk entri scan masuk: tiap entri scanLog yang belum
+ * punya padanan di histLog (berdasarkan srcId) ditambahkan sebagai MASUK/SCAN
+ * berstatus DITERIMA (scan = langsung diterima masuk stock real). Idempoten —
+ * aman dipanggil tiap kali DB dimuat. Mengembalikan true bila ada yang ditambahkan.
+ */
+function rebuildHistFromScanLog(db: DB): boolean {
+  db.histLog ??= []
+  const have = new Set(db.histLog.map((h) => h.srcId).filter(Boolean))
+  let added = 0
+  for (const e of db.scanLog) {
+    if (have.has(e.id)) continue
+    db.histLog.push({
+      id: `rb-${e.id}`,
+      ts: e.ts,
+      date: dayBangkok(e.ts),
+      type: 'MASUK',
+      reason: 'SCAN',
+      barcode: e.barcode,
+      artikel: e.artikel,
+      sizeCode: e.sizeCode,
+      sizeLabel: e.sizeLabel,
+      qty: e.qty,
+      status: 'DITERIMA',
+      receivedAt: e.ts,
+      receivedDate: dayBangkok(e.ts),
+      srcId: e.id,
+      ref: 'SCAN MASUK',
+      dept: e.dept,
+      deptDetail: e.deptDetail,
+      hjp: e.hjp,
+      modul: e.modul,
+    })
+    added++
+  }
+  if (added === 0) return false
+  if (db.histLog.length > HIST_MAX) db.histLog = db.histLog.slice(-HIST_MAX)
+  return true
 }
 
 /**
@@ -593,6 +638,21 @@ export function addAdjust(db: DB, e: StockAdjustEntry): void {
   if (db.adjustLog.length > 2000) db.adjustLog = db.adjustLog.slice(-2000)
 }
 
+/**
+ * PATOKAN total barang masuk = Σ masuk di stock real (counter masukTotal bila ada,
+ * direkonstruksi qty + terjual + keluar − adjust untuk baris lama). Dipakai halaman
+ * Scan & History sebagai "Total Scan Masuk" — TIDAK terpengaruh batas log, selalu
+ * cocok dengan kolom "Masuk (Scan)" halaman Stock Real.
+ */
+export function totalMasukOf(db: DB): number {
+  const maps = flowMapsOf(db)
+  return db.stockReal.reduce((s, r) => {
+    if (r.masukTotal != null) return s + r.masukTotal
+    const u = normLabel(r.sizeLabel)
+    return s + Math.max(0, r.qty + flowAt(maps.sold, r.artikel, u) + flowAt(maps.out, r.artikel, u) - flowAt(maps.adj, r.artikel, u))
+  }, 0)
+}
+
 export interface SoldKey { artikel: string; ukuran: string; qty: number }
 
 /**
@@ -700,15 +760,6 @@ export function outMapOf(db: DB): Map<string, number> {
 // Dipakai BERSAMA oleh /api/stock (halaman Stock Real) dan /api/summary (kartu
 // "Stock Real Pop Up" di dashboard) supaya kedua halaman TIDAK PERNAH BEDA lagi.
 
-/**
- * Jenis produk yang DISEMBUNYIKAN dari halaman Stock Real (tabel Analisa Penjualan
- * 7 Hari, tabel Analisa per Brand & StatCards) DAN kartu dashboard — dicocokkan
- * substring case-insensitive ke nama produk Master Stock (deptDetail),
- * contoh: "PANJANG/REGULAR FIT/Denim Pants".
- */
-const HIDE_PRODUK = ['PANJANG', 'REGULAR FIT', 'CARGO']
-const hideProdukRe = new RegExp(HIDE_PRODUK.join('|'), 'i')
-
 export interface StockViewRow {
   r: StockRow
   masuk: number // STOCK AWAL — total pernah masuk (counter/rekonstruksi, bebas pengaruh adjust)
@@ -721,15 +772,16 @@ export interface StockViewRow {
 
 /**
  * Baris stock real yang "terlihat" — DEFINISI TUNGGAL dashboard & Stock Real:
- *   1. Hanya artikel yang PERNAH MASUK (masuk per artikel > 0). Artikel yang semua
- *      barisnya masuk = 0 hanya muncul karena baris selisih import penjualan
- *      (terjual tanpa pernah discan/input masuk ke pop up) — tidak dihitung dan
- *      tidak ditampilkan.
- *   2. Jenis produk PANJANG / REGULAR FIT / CARGO disembunyikan. Satu artikel bisa
- *      punya banyak varian master (kode extend per warna) dengan deptDetail berbeda,
- *      jadi disembunyikan bila SALAH SATU variannya mengandung kata tersembunyi.
- * Pengecualian tampilan/filter tambahan (q, dept, status, dsb.) diterapkan route
- * SETELAH fungsi ini — jangan duplikasi dua filter di atas di route mana pun.
+ * SEMUA baris stockReal dihitung & ditampilkan, TANPA penyembunyian apa pun.
+ *
+ * Dulu fungsi ini menyembunyikan (1) artikel yang belum pernah masuk dan (2) jenis
+ * produk PANJANG/REGULAR FIT/CARGO. Akibatnya 889 pcs stock fisik & 130 pcs penjualan
+ * hilang dari StatCards — halaman menampilkan "Masuk 549 · Terjual 172 · Sisa 377"
+ * padahal kenyataan DB "Masuk 1584 · Keluar 16 · Terjual 302 · Sisa 1266" — matematika
+ * stock tidak pernah bisa dicocokkan oleh pemilik (persamaan Sisa = Masuk − Keluar −
+ * Terjual + Adjust hanya benar bila SEMUA baris ikut dijumlah). Barang yang terjual
+ * tanpa pernah discan masuk kini tampil sebagai baris minus (auto) — itu justru
+ * selisih yang perlu terlihat & di-adjust, bukan disembunyikan.
  */
 export function stockViewRows(db: DB): StockViewRow[] {
   const sold = soldMapOf(db)
@@ -744,7 +796,7 @@ export function stockViewRows(db: DB): StockViewRow[] {
     if (/^SPBOND/.test(artikel)) return sold.get(`${artikel.slice(0, 9)}|${u}`) || 0
     return 0
   }
-  const rows: StockViewRow[] = db.stockReal.map((r) => {
+  return db.stockReal.map((r) => {
     const master = findMasterByArtikel(db, r.artikel)
     const s = soldOf(r.artikel, r.sizeLabel)
     const o = outM.get(`${r.artikel}|${normLabel(r.sizeLabel)}`) || 0
@@ -757,19 +809,6 @@ export function stockViewRows(db: DB): StockViewRow[] {
       || (/^SPBOND/.test(r.artikel) ? noteM.get(`${r.artikel.slice(0, 9)}|${normLabel(r.sizeLabel)}`) : undefined)
     return { r, masuk, sold: s, out: keluar, adj, note, master }
   })
-  // (1) patokan: hanya artikel yang PERNAH MASUK — dihitung per ARTIKEL
-  const masukPerArtikel = new Map<string, number>()
-  for (const v of rows) masukPerArtikel.set(v.r.artikel, (masukPerArtikel.get(v.r.artikel) || 0) + v.masuk)
-  const vis = rows.filter((v) => (masukPerArtikel.get(v.r.artikel) || 0) > 0)
-  // (2) sembunyikan jenis produk PANJANG / REGULAR FIT / CARGO
-  const hideArtikel = new Set<string>()
-  for (const i of db.master.items) {
-    if (hideProdukRe.test(i.deptDetail || '')) {
-      hideArtikel.add((i.artikel || '').toUpperCase())
-      hideArtikel.add(i.kode.slice(0, 9).toUpperCase())
-    }
-  }
-  return vis.filter((v) => !hideArtikel.has(v.r.artikel.toUpperCase()) && !hideProdukRe.test(v.master?.deptDetail || ''))
 }
 
 // ============================== HISTORY STOCK (ledger masuk/keluar) ==============================

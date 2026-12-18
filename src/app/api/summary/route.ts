@@ -51,12 +51,15 @@ export async function GET() {
 
   // ---------- kartu "Stock Real Pop Up" (dashboard) ----------
   // DEFINISI TUNGGAL dengan halaman Stock Real (stockViewRows di store.ts):
-  // hanya artikel yang pernah masuk & tanpa jenis produk yang disembunyikan
-  // (PANJANG/REGULAR FIT/CARGO) — supaya total dashboard = total StatCards Stock Real.
+  // SEMUA baris stock real tanpa penyembunyian — supaya total dashboard = total
+  // StatCards Stock Real = kenyataan DB.
   const vis = stockViewRows(db)
   const stockQty = vis.reduce((s, v) => s + v.r.qty, 0)
   const stockNegative = vis.filter((v) => v.r.qty < 0).length
   const stockAdjust = vis.reduce((s, v) => s + v.adj, 0)
+  // PATOKAN total barang masuk (scan/upload) — sumber sejati angka "Total Scan",
+  // tidak terpengaruh batas log scan (log menyimpan entri terakhir saja)
+  const stockMasukTotal = vis.reduce((s, v) => s + v.masuk, 0)
 
   // kode master per artikel — utk panel Scan Terakhir: "137012712 · XL → 137012712HT · XL"
   const kodeByArtikel = new Map<string, string>()
@@ -81,7 +84,7 @@ export async function GET() {
       filename: db.master.filename,
     },
     sizes: { count: db.sizes.rows.filter((r) => r.active).length, importedAt: db.sizes.importedAt, filename: db.sizes.filename },
-    stock: { rows: vis.length, qty: stockQty, negative: stockNegative, adjust: stockAdjust },
+    stock: { rows: vis.length, qty: stockQty, negative: stockNegative, adjust: stockAdjust, masukTotal: stockMasukTotal },
     stockOut,
     scan: {
       todayQty: todayScans.reduce((s, e) => s + e.qty, 0),

@@ -61,9 +61,9 @@ export async function GET(req: NextRequest) {
   }
 
   // ---------- baris = DEFINISI TUNGGAL stockViewRows (store.ts) ----------
-  // Filter "pernah masuk" dan sembunyikan PANJANG/REGULAR FIT/CARGO hidup di
-  // store.ts — DIPAKAI BERSAMA /api/summary (kartu dashboard) supaya total
-  // dashboard & halaman ini tidak pernah beda lagi. Jangan duplikasi filter di sini.
+  // SEMUA baris stock real dihitung & ditampilkan (tanpa penyembunyian) supaya total
+  // StatCards = kenyataan DB: Sisa = Masuk − Keluar − Terjual + Adjust. DIPAKAI BERSAMA
+  // /api/summary (kartu dashboard). Jangan duplikasi filter penyembunyi di sini.
   let rows: StockRowApi[] = stockViewRows(db).map(({ r, masuk, sold: s, out: o, adj, note, master }) => {
     const gq = globalQOf(db, r.artikel)
     return {

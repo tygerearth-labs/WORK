@@ -144,7 +144,7 @@ export interface ControlResultDisplay {
   kind: 'display'
   displayed: ControlDisplayRow[]
   belum: ControlBelumRow[]
-  summary: { totalPcs: number; artikelCount: number; belumCount: number; overCount: number; belumPcs: number }
+  summary: { totalPcs: number; artikelCount: number; belumCount: number; overCount: number; belumPcs: number; stokSisa: number }
 }
 
 export interface ControlResultOpname {
@@ -182,7 +182,6 @@ export interface ControlScanOk {
   barcodePcs: number // total pcs barcode ini di sesi berjalan
   artikelPcs: number // total pcs artikel ini di sesi berjalan
   totalPcs: number // total pcs sesi berjalan
-  hidden: boolean // produk tersembunyi (PANJANG/REGULAR FIT/CARGO) — info saja
 }
 
 export type ControlScanResponse = ControlScanOk | ScanNeedSize | ScanErr
@@ -662,7 +661,7 @@ export interface RecentScanEntry extends ScanEntry {
 export interface SummaryResponse {
   master: { count: number; qty: number; importedAt?: string; filename?: string }
   sizes: { count: number; importedAt?: string; filename?: string }
-  stock: { rows: number; qty: number; negative: number; adjust: number }
+  stock: { rows: number; qty: number; negative: number; adjust: number; masukTotal: number }
   stockOut: { qty: number; count: number; todayQty: number; lastTs?: string }
   scan: { todayQty: number; todayCount: number; lastTs?: string }
   sales: { imports: number; qty: number; omzet: number; pending: number; appliedQty: number; omzetProduk: number; omzetBag: number; qtyProduk: number; qtyBag: number }
@@ -884,6 +883,15 @@ export interface HistoryResponse {
     jualQty: number // Σ penjualan hari itu
     netQty: number // masuk − keluar − penjualan
   }
+  /** PATOKAN stock real sejak awal (definisi tunggal stockViewRows) — supaya
+   *  ringkasan per tanggal selalu bisa direkonsiliasi dgn halaman Stock Real:
+   *  masuk − keluar − terjual = sisa */
+  patokan: {
+    masuk: number
+    keluar: number
+    terjual: number
+    sisa: number
+  }
 }
 
 /** ================= ANALISA STOCK (laris / tidak laku — retensi penjualan 7 hari) ================= */
@@ -928,6 +936,7 @@ export interface AnalisaResponse {
     skuTidakLaku: number
     totalSisa: number // Σ sisa (BMC − real)
     skuStok: number
+    stokRealTotal: number // PATOKAN fisik di pop up (Σ stock real) — sama dgn halaman Stock Real
     bmcRows: number
     bmcImportedAt?: string
   }

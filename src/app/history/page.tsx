@@ -95,6 +95,7 @@ export default function HistoryPage() {
   const rows = data?.perArtikel || []
   const pending = data?.pending || []
   const s = data?.summary
+  const p = data?.patokan
   const tot = rows.reduce((a, r) => ({ masuk: a.masuk + r.masuk, keluar: a.keluar + r.keluar, jual: a.jual + r.jual, net: a.net + r.net }), { masuk: 0, keluar: 0, jual: 0, net: 0 })
   const netCls = !s ? 'text-zinc-300' : s.netQty > 0 ? 'text-emerald-300' : s.netQty < 0 ? 'text-rose-300' : 'text-zinc-300'
 
@@ -148,6 +149,22 @@ export default function HistoryPage() {
           <div className={cx('text-xl font-extrabold mt-1', netCls)}>{s ? `${s.netQty >= 0 ? '+' : '−'}${angka(Math.abs(s.netQty))} pcs` : '-'}</div>
         </Card>
       </div>
+
+      {/* PATOKAN stock real sejak awal — acuan rekonsiliasi dgn halaman Stock Real */}
+      {p && (
+        <Card className="p-4">
+          <div className="text-[10px] uppercase font-bold text-zinc-400 mb-2">Patokan Stock Real (sejak awal — sama dgn halaman Stock Real)</div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm font-semibold">
+            <div><span className="text-zinc-400">Masuk (scan/upload):</span> <span className="text-emerald-300 font-extrabold">{angka(p.masuk)} pcs</span></div>
+            <div><span className="text-zinc-400">Keluar (SJ):</span> <span className="text-amber-300 font-extrabold">{angka(p.keluar)} pcs</span></div>
+            <div><span className="text-zinc-400">Terjual:</span> <span className="text-rose-300 font-extrabold">{angka(p.terjual)} pcs</span></div>
+            <div><span className="text-zinc-400">Sisa:</span> <span className="text-sky-300 font-extrabold">{angka(p.sisa)} pcs</span></div>
+          </div>
+          <p className="text-[11px] text-zinc-500 mt-2">
+            Persamaan: <b>Masuk − Keluar − Terjual = Sisa</b> ({angka(p.masuk)} − {angka(p.keluar)} − {angka(p.terjual)} = {angka(p.sisa)}). Kartu di bawah = pergerakan PADA TANGGAL terpilih saja.
+          </p>
+        </Card>
+      )}
 
       {/* menunggu diterima — ringkas, hanya kalau ada */}
       {pending.length > 0 && (

@@ -14,9 +14,10 @@ import type { StockListResponse, StockRowApi, StockBrandRow } from '@/lib/types'
  * - FILTER STOCK: Stock Real (default) / Stock Global — mengubah urutan tabel & kolom yang disorot:
  *   Stock Real → urut sisa stock real PALING RENDAH di atas; Stock Global → urut total Q Master Stock terendah
  * - HIGHLIGHT ROW: kuning = Stock Real sisa ≤ 3 (MENIPIS — segera request), merah = stock real habis/minus
- * - PATOKAN STOCK: tabel HANYA menampilkan artikel yang pernah masuk (total scan masuk/input stock
- *   > 0) — artikel yang belum pernah masuk (cuma muncul krn selisih import penjualan) tidak tampil.
- * - PRODUK TERSEMBUNYI: jenis PANJANG / REGULAR FIT / CARGO (deptDetail Master Stock) tidak tampil.
+ * - PATOKAN STOCK: tabel menampilkan SEMUA baris stock real tanpa penyembunyian — total
+ *   StatCards selalu cocok dgn kenyataan DB (Sisa = Masuk − Keluar − Terjual + Adjust).
+ *   Barang terjual tanpa pernah discan masuk tampil sbg baris minus (auto) = selisih yg
+ *   perlu di-adjust, bukan disembunyikan.
  * - CHIP UKURAN: hanya ukuran yang ADA di KARTU STOCK BMC (baris kartu negatif = noise → bukan
  *   ukuran; badge = stock real; stok BMC 0 = nonaktif). Klik chip = POP OVER ADJUST QTY REQUEST
  *   yang muncul LANGSUNG di chip (hero = PATOKAN REQUEST = Sisa Stock BMC − Stock Real: fisik di
@@ -236,7 +237,7 @@ export default function StockPage() {
       <div className="flex items-center justify-between gap-3">
         <div>
           <h1 className="text-lg md:text-xl font-extrabold text-white">Stock Real Pop Up</h1>
-          <p className="text-xs text-zinc-400 mt-0.5">Patokan tabel = <b>stock yang pernah masuk</b> (artikel belum pernah masuk tidak ditampilkan). Diurut <b>stock paling rendah duluan</b> (ikut filter Stock Real/Global) — baris kuning = Stock Real sisa ≤ 3 (MENIPIS), merah = habis. Chip ukuran <b>hanya untuk size yang ada di KARTU STOCK BMC</b> (badge = stock real, stok BMC 0 = nonaktif) — <b>klik chip</b> → popover Adjust QTY muncul langsung di chip (hero = <b>patokan request = Sisa Stock BMC − Stock Real</b> — fisik di pop up mengurangi kebutuhan request). Kumpulkan barang lewat chip / <b>+REQ</b>, lalu buka <b>tombol Request di kiri bawah</b> (selalu terlihat) untuk atur &amp; kirim via WhatsApp — tanpa perlu scroll bolak-balik.{lastSync && <span className="ml-1">Diperbarui {lastSync.toLocaleTimeString('id-ID')}.</span>}</p>
+          <p className="text-xs text-zinc-400 mt-0.5">Tabel menampilkan <b>SEMUA stock real</b> — total StatCards selalu cocok dgn kenyataan (Sisa = Masuk − Keluar − Terjual + Adjust). Diurut <b>stock paling rendah duluan</b> (ikut filter Stock Real/Global) — baris kuning = Stock Real sisa ≤ 3 (MENIPIS), merah = habis/minus (selisih import — terjual tanpa pernah discan masuk; lakukan Adjust opname). Chip ukuran <b>hanya untuk size yang ada di KARTU STOCK BMC</b> (badge = stock real, stok BMC 0 = nonaktif) — <b>klik chip</b> → popover Adjust QTY muncul langsung di chip (hero = <b>patokan request = Sisa Stock BMC − Stock Real</b> — fisik di pop up mengurangi kebutuhan request). Kumpulkan barang lewat chip / <b>+REQ</b>, lalu buka <b>tombol Request di kiri bawah</b> (selalu terlihat) untuk atur &amp; kirim via WhatsApp — tanpa perlu scroll bolak-balik.{lastSync && <span className="ml-1">Diperbarui {lastSync.toLocaleTimeString('id-ID')}.</span>}</p>
           <p className="text-[11px] text-zinc-500 mt-1">Persamaan stock per artikel+ukuran: <b className="text-zinc-300">Sisa = Masuk (stock awal) − Keluar (SJ) − Terjual + Adjust</b>. Adjust opname/manual tercatat ber-keterangan — angka Masuk tetap acuan scan masuk, tidak ikut berubah.</p>
         </div>
         <div className="flex gap-2">
@@ -518,7 +519,7 @@ export default function StockPage() {
         ) : (
           <EmptyState
             title="Belum ada stock real"
-            desc="Tabel hanya menampilkan artikel yang pernah masuk — scan barcode barang masuk di halaman Scan atau input stock masuk terlebih dulu."
+            desc="Belum ada baris stock real — scan barcode barang masuk di halaman Scan atau input stock masuk terlebih dulu."
           />
         )}
         {data && data.total > data.pageSize && (

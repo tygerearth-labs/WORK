@@ -12,6 +12,8 @@ type CameraState = 'closed' | 'opening' | 'open' | 'error'
 type ScannerLike = { stop: () => Promise<void>; clear: () => void }
 type OpnameFilter = 'all' | 'minus' | 'plus' | 'ok'
 
+const PAGE_SIZE = 50 // pagination tabel display & belum-display — 50 baris per halaman
+
 interface SizePickCtx {
   artikel: string
   sizeCode?: string
@@ -94,6 +96,9 @@ export default function ControllingPage() {
   const [adjRow, setAdjRow] = useState<ControlOpnameRow | null>(null)
   const [adjNote, setAdjNote] = useState('')
   const [adjBusy, setAdjBusy] = useState(false)
+  /** halaman tabel "yang display" & "belum display" (client-side, 50 baris/halaman) */
+  const [dispPage, setDispPage] = useState(1)
+  const [belumPage, setBelumPage] = useState(1)
 
   // ---- kamera (html5-qrcode) — pola sama dgn halaman Scan ----
   const [camera, setCamera] = useState<CameraState>('closed')
@@ -182,7 +187,6 @@ export default function ControllingPage() {
       const r = await api<ControlScanResponse>('/api/controlling', { method: 'POST', body: JSON.stringify({ type: tab, barcode }) })
       if (r.ok) {
         applyOk(r)
-        if (r.hidden) toast('Produk tersembunyi (PANJANG/REGULAR FIT/CARGO) — tetap tercatat di sesi ini', 'warn')
       } else if ('needSize' in r && r.needSize) {
         setLastOk(null)
         setSizePick(r)
@@ -446,14 +450,27 @@ export default function ControllingPage() {
   const session = data?.session || null
   const result = data?.result || null
 
+  const paginated = <T,>(rows: T[], page: number): { rows: T[]; pages: number; cur: number } => {
+    const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE))
+    const cur = Math.min(page, pages)
+    return { rows: rows.slice((cur - 1) * PAGE_SIZE, cur * PAGE_SIZE), pages, cur }
+  }
+
   const renderResultTables = (r: ControlResult, isHist = false) => {
     if (r.kind === 'display') {
+      const disp = paginated(r.displayed, dispPage)
+      const belum = paginated(r.belum, belumPage)
       return (
         <>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 p-4 pb-0">
             <StatCard label="Pcs Display" value={angka(r.summary.totalPcs)} sub="hasil scan display" tone="blue" />
             <StatCard label="Artikel Display" value={angka(r.summary.artikelCount)} sub="artikel unik terdisplay" tone="green" />
-            <StatCard label="Belum Display" value={angka(r.summary.belumCount)} sub={`${angka(r.summary.belumPcs)} pcs stok tidak terdisplay`} tone="red" />
+            <StatCard
+              label="Belum Display"
+              value={angka(r.summary.belumCount)}
+              sub={`${angka(r.summary.belumPcs)} pcs stok tidak terdisplay — dari total sisa stock real ${angka(r.summary.stokSisa)} pcs`}
+              tone="red"
+            />
             <StatCard label="Display > Stok" value={angka(r.summary.overCount)} sub="qty display lebih dari stock real" tone="amber" />
           </div>
           {/* tabel artikel yang display */}
@@ -475,7 +492,7 @@ export default function ControllingPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/8">
-                    {r.displayed.map((d: ControlDisplayRow) => (
+                    {disp.rows.map((d: ControlDisplayRow) => (
                       <tr key={d.artikel} className={cx('hover:bg-white/5', d.over && 'bg-amber-500/10')}>
                         <td className="px-3 py-2 font-mono font-semibold text-zinc-100 whitespace-nowrap">
                           {d.kode}
@@ -490,6 +507,19 @@ export default function ControllingPage() {
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+            {disp.pages > 1 && (
+              <div className="flex items-center justify-between gap-2 py-2">
+                <span className="text-[11px] text-zinc-400">Halaman {disp.cur} dari {disp.pages} — {angka(r.displayed.length)} artikel (50/halaman)</span>
+                <div className="flex gap-2">
+                  <Button variant="secondary" size="sm" disabled={disp.cur <= 1} onClick={() => setDispPage(disp.cur - 1)}>
+                    <Icon name="left" className="w-3.5 h-3.5" /> Sebelumnya
+                  </Button>
+                  <Button variant="secondary" size="sm" disabled={disp.cur >= disp.pages} onClick={() => setDispPage(disp.cur + 1)}>
+                    Berikutnya <Icon name="right" className="w-3.5 h-3.5" />
+                  </Button>
+                </div>
               </div>
             )}
           </div>
@@ -514,7 +544,7 @@ export default function ControllingPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/8">
-                    {r.belum.map((b: ControlBelumRow) => (
+                    {belum.rows.map((b: ControlBelumRow) => (
                       <tr key={b.artikel} className="hover:bg-white/5 bg-amber-500/[0.04]">
                         <td className="px-3 py-2 font-mono font-semibold text-amber-200 whitespace-nowrap">{b.kode}</td>
                         <td className="px-2 py-2 text-xs text-zinc-300 max-w-[200px] truncate">{b.deptDetail || b.dept || '-'}</td>
@@ -524,6 +554,19 @@ export default function ControllingPage() {
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+            {belum.pages > 1 && (
+              <div className="flex items-center justify-between gap-2 py-2">
+                <span className="text-[11px] text-zinc-400">Halaman {belum.cur} dari {belum.pages} — {angka(r.belum.length)} artikel (50/halaman)</span>
+                <div className="flex gap-2">
+                  <Button variant="secondary" size="sm" disabled={belum.cur <= 1} onClick={() => setBelumPage(belum.cur - 1)}>
+                    <Icon name="left" className="w-3.5 h-3.5" /> Sebelumnya
+                  </Button>
+                  <Button variant="secondary" size="sm" disabled={belum.cur >= belum.pages} onClick={() => setBelumPage(belum.cur + 1)}>
+                    Berikutnya <Icon name="right" className="w-3.5 h-3.5" />
+                  </Button>
+                </div>
               </div>
             )}
           </div>

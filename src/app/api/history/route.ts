@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import {
   ensureDB, mutate, todayBangkok, normLabel,
-  upsertStockRow, findMasterByArtikel, addHist,
+  upsertStockRow, findMasterByArtikel, addHist, stockViewRows,
 } from '@/lib/store'
 import type { HistArtikelSummary, HistEntry, HistoryResponse } from '@/lib/types'
 
@@ -83,11 +83,23 @@ export async function GET(req: NextRequest) {
     .filter((h) => h.status === 'DIKIRIM')
     .sort((a, b) => b.ts.localeCompare(a.ts))
 
+  // PATOKAN stock real sejak awal — definisi tunggal stockViewRows (sama dgn halaman
+  // Stock Real & dashboard): Masuk − Keluar (SJ) − Terjual = Sisa. Ringkasan per
+  // tanggal di atasnya selalu bisa dicocokkan ke angka ini.
+  const vis = stockViewRows(db)
+  const patokan = {
+    masuk: vis.reduce((s, v) => s + v.masuk, 0),
+    keluar: vis.reduce((s, v) => s + v.out, 0),
+    terjual: vis.reduce((s, v) => s + v.sold, 0),
+    sisa: vis.reduce((s, v) => s + v.r.qty, 0),
+  }
+
   const res: HistoryResponse = {
     date,
     perArtikel,
     pending,
     summary: { masukQty, keluarQty, jualQty, netQty: masukQty - keluarQty - jualQty },
+    patokan,
   }
   return NextResponse.json(res)
 }

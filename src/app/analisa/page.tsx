@@ -232,7 +232,12 @@ export default function AnalisaPage() {
       </div>
 
       {/* KPI */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+        <Card className="p-4">
+          <div className="text-[10px] uppercase font-bold text-zinc-400">Stock Real Pop Up</div>
+          <div className="text-xl font-extrabold text-sky-300 mt-1">{data ? `${angka(data.kpi.stokRealTotal)} pcs` : '-'}</div>
+          <div className="text-[10px] text-zinc-400">fisik di pop up — patokan, sama dgn halaman Stock Real</div>
+        </Card>
         <Card className="p-4">
           <div className="text-[10px] uppercase font-bold text-zinc-400">Terjual {days} Hari</div>
           <div className="text-xl font-extrabold text-rose-300 mt-1">{data ? `${angka(data.kpi.soldQty7)} pcs` : '-'}</div>

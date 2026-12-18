@@ -214,6 +214,9 @@ export async function GET(req: NextRequest) {
       skuTidakLaku: rows.filter((r) => r.stokReal > 0 && r.sold7 === 0).length,
       totalSisa: rows.reduce((s, r) => s + Math.max(0, r.sisa), 0),
       skuStok: rows.filter((r) => r.sisa > 0).length,
+      // PATOKAN fisik pop up = Σ stock real (semua baris, tanpa penyembunyian) —
+      // selalu cocok dgn kartu "Sisa Stock Real" halaman Stock Real
+      stokRealTotal: [...realBySize.values()].reduce((s, q) => s + q, 0),
       bmcRows: db.bmc?.rows.length || 0,
       bmcImportedAt: db.bmc?.importedAt,
     },

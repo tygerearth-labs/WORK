@@ -19,11 +19,11 @@ export const dynamic = 'force-dynamic'
  *  - type=opname (STOCK OPNAME): scan SEMUA barang fisik di pop up → perbandingan
  *    per artikel fisik vs stock real sistem → selisih MINUS (indikasi hilang) / PLUS (ekstra).
  * Sesi tersimpan di db.controlSessions (sesi aktif per tipe + riwayat sesi selesai).
+ *
+ * Perhitungan memakai SEMUA baris stock real — TANPA penyembunyian jenis produk —
+ * supaya angka halaman ini selalu bisa direkonsiliasi dgn halaman Stock Real
+ * (Masuk − Keluar − Terjual = Sisa).
  */
-
-/** Jenis produk tersembunyi — konsisten dgn halaman Stock Real (tidak pernah dipajang) */
-const HIDE_PRODUK = ['PANJANG', 'REGULAR FIT', 'CARGO']
-const hideProdukRe = new RegExp(HIDE_PRODUK.join('|'), 'i')
 
 const MAX_ENTRIES = 5000 // batas aman entri per sesi
 const MAX_HISTORY = 20 // jumlah sesi selesai yang diarsipkan per tipe
@@ -128,8 +128,8 @@ function computeDisplay(db: DB, entries: ControlEntry[]): ControlResultDisplay {
   displayed.sort((x, y) => x.kode.localeCompare(y.kode))
 
   // BELUM TERDISPLAY: artikel punya stock fisik (pernah masuk & sisa > 0) tapi tidak muncul
-  // di hasil scan display. Produk tersembunyi (PANJANG/REGULAR FIT/CARGO) tidak ikut —
-  // memang tidak pernah dipajang (konsisten dgn halaman Stock Real).
+  // di hasil scan display. SEMUA jenis produk ikut dihitung — tanpa penyembunyian — supaya
+  // Σ sisa daftar ini + barang yang terdisplay bisa direkonsiliasi dgn sisa stock real.
   const realSizes = new Map<string, { label: string; qty: number }[]>()
   for (const r of db.stockReal) {
     const u = normLabel(r.sizeLabel)
@@ -145,7 +145,6 @@ function computeDisplay(db: DB, entries: ControlEntry[]): ControlResultDisplay {
     if (sisa <= 0) continue
     if ((info.masukArtikel.get(artikel) || 0) <= 0) continue // ghost selisih import — bukan barang fisik
     const m = findMasterByArtikel(db, artikel)
-    if (hideProdukRe.test(m?.deptDetail || '')) continue
     belum.push({
       artikel,
       kode: m?.kode || artikel,
@@ -167,6 +166,8 @@ function computeDisplay(db: DB, entries: ControlEntry[]): ControlResultDisplay {
       belumCount: belum.length,
       overCount: displayed.filter((d) => d.over).length,
       belumPcs: belum.reduce((s, b) => s + b.sisa, 0),
+      // total sisa stock real (semua artikel) — patokan rekonsiliasi dgn halaman Stock Real
+      stokSisa: [...info.perArtikel.values()].reduce((s, q) => s + q, 0),
     },
   }
 }
@@ -478,7 +479,6 @@ export async function POST(req: NextRequest) {
   }
 
   const info = briefOf(db, artikel)
-  const hidden = hideProdukRe.test(info?.deptDetail || '')
   const sizeLabel = sizeRow.label
   const entry: ControlEntry = {
     id: crypto.randomUUID(),
@@ -532,7 +532,6 @@ export async function POST(req: NextRequest) {
       hjp: info?.hjp || 0,
     },
     ...counts,
-    hidden,
   }
   return NextResponse.json(res)
 }

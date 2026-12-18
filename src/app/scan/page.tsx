@@ -1,12 +1,24 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api, angka, beep, jam, primeAudio, rupiah, tanggalID, Badge, Button, Card, CardHeader, EmptyState, Icon, Input, Modal, cx, useToast } from '@/components/ui'
+import { api, angka, beep, jam, primeAudio, rupiah, tanggalID, Badge, Button, Card, CardHeader, EmptyState, Icon, Input, Modal, StatCard, cx, useToast } from '@/components/ui'
 import UploadStockButton from '@/components/upload-stock'
 import type { ScanEntry, ScanOk, ScanResponse, SizeRow } from '@/lib/types'
 
+const PAGE_SIZE = 50 // pagination tabel — 50 baris per halaman biar halaman tetap ringan
+
 interface SessionData {
   recent: ScanEntry[]
+  /** riwayat scan terpaginasi (terbaru duluan) */
+  log: {
+    rows: ScanEntry[]
+    total: number
+    qty: number
+    page: number
+    pageSize: number
+  }
+  /** PATOKAN total barang masuk = Σ masuk di Stock Real (bukan Σ log — log dibatasi entri terakhir) */
+  totalMasuk: number
   today: {
     date: string
     scanCount: number
@@ -57,6 +69,9 @@ export default function ScanPage() {
   const [lastErr, setLastErr] = useState<{ message: string } | null>(null)
   const [flash, setFlash] = useState<'ok' | 'err' | null>(null)
   const [session, setSession] = useState<SessionData | null>(null)
+  /** halaman tabel riwayat scan (server-side) & tabel sesi hari ini (client-side) */
+  const [logPage, setLogPage] = useState(1)
+  const [groupPage, setGroupPage] = useState(1)
   const [sizePick, setSizePick] = useState<SizePickCtx | null>(null)
   const [camera, setCamera] = useState<CameraState>('closed')
   const [cameraMsg, setCameraMsg] = useState('')
@@ -79,10 +94,10 @@ export default function ScanPage() {
   const { toast } = useToast()
 
   const refreshSession = useCallback(() => {
-    api<SessionData>('/api/scan')
+    api<SessionData>(`/api/scan?page=${logPage}&pageSize=${PAGE_SIZE}`)
       .then(setSession)
       .catch((e) => toast(e.message, 'err'))
-  }, [toast])
+  }, [toast, logPage])
 
   useEffect(() => {
     refreshSession()
@@ -277,6 +292,13 @@ export default function ScanPage() {
     () => [...groupsToday].sort((a, b) => (a.kode || a.artikel).localeCompare(b.kode || b.artikel)),
     [groupsToday],
   )
+  // pagination sesi hari ini — 50 grup per halaman (client-side, data sudah di memori)
+  const groupPages = Math.max(1, Math.ceil(sortedGroups.length / PAGE_SIZE))
+  const curGroupPage = Math.min(groupPage, groupPages)
+  const groupRows = useMemo(
+    () => sortedGroups.slice((curGroupPage - 1) * PAGE_SIZE, curGroupPage * PAGE_SIZE),
+    [sortedGroups, curGroupPage],
+  )
 
   // ---- report teks barang masuk (copy-paste, format WA, satu baris per artikel) ----
   const textReport = useMemo(() => {
@@ -340,6 +362,27 @@ export default function ScanPage() {
           Bisa juga <b>Upload Excel</b> dengan template (tombol Template + Upload Excel di kartu sesi).
           Format barcode: <b>Artikel 9 digit + Kode Size 2 digit</b> — contoh <b>12007261213</b> = artikel <b>120072612</b> size <b>13 (L)</b>.
         </p>
+      </div>
+
+      {/* patokan & ringkasan */}
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+        <StatCard
+          label="Total Scan Masuk (patokan)"
+          value={session ? angka(session.totalMasuk) : '-'}
+          sub="Σ barang masuk di Stock Real — patokan sejati, cocok dgn kolom Masuk (Scan) halaman Stock Real"
+          tone="green"
+        />
+        <StatCard
+          label="Sesi Hari Ini"
+          value={session ? `${angka(session.today.qty)} pcs` : '-'}
+          sub={session ? `${angka(session.today.scanCount)}x scan · ${session.today.uniqueArtikel} artikel unik` : 'memuat…'}
+          tone="blue"
+        />
+        <StatCard
+          label="Log Scan Tersimpan"
+          value={session ? `${angka(session.log.total)} entri` : '-'}
+          sub={session ? `${angka(session.log.qty)} pcs pada log — log menyimpan entri terbaru saja, patokan tetap dihitung dari Stock Real` : 'memuat…'}
+        />
       </div>
 
       {/* Input scan */}
@@ -425,50 +468,123 @@ export default function ScanPage() {
           }
         />
         {session && session.today.groups.length > 0 ? (
-          <div className="overflow-x-auto scrollbar-thin">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left text-[11px] uppercase tracking-wide text-zinc-400 border-b border-white/8">
-                  <th className="px-4 py-2 font-semibold">Artikel</th>
-                  <th className="px-2 py-2 font-semibold">Size</th>
-                  <th className="px-2 py-2 font-semibold hidden sm:table-cell">Produk</th>
-                  <th className="px-2 py-2 font-semibold text-right">Qty</th>
-                  <th className="px-2 py-2 font-semibold hidden md:table-cell">Terakhir</th>
-                  <th className="px-2 py-2" />
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/8">
-                {session.today.groups.map((g) => (
-                  <tr key={`${g.artikel}-${g.sizeLabel}`}>
-                    <td className="px-4 py-2 font-mono font-semibold text-zinc-100">
-                      {g.kode || g.artikel}
-                    </td>
-                    <td className="px-2 py-2"><Badge tone="red">{g.sizeLabel}</Badge></td>
-                    <td className="px-2 py-2 text-xs text-zinc-300 hidden sm:table-cell max-w-[220px] truncate">{g.deptDetail || g.modul || '-'}</td>
-                    <td className="px-2 py-2 text-right font-bold">{g.qty}</td>
-                    <td className="px-2 py-2 text-xs text-zinc-400 hidden md:table-cell">{jam(g.lastTs)} WIB</td>
-                    <td className="px-2 py-2 text-right">
-                      <button
-                        className="text-zinc-400 hover:text-rose-400 p-1"
-                        title="Batalkan entri scan terakhir grup ini"
-                        onClick={() => {
-                          const entry = session.recent.find((e) => e.artikel === g.artikel && e.sizeLabel === g.sizeLabel)
-                          if (entry) void undo(entry.id)
-                        }}
-                      >
-                        <Icon name="x" className="w-4 h-4" />
-                      </button>
-                    </td>
+          <>
+            <div className="overflow-x-auto scrollbar-thin">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-[11px] uppercase tracking-wide text-zinc-400 border-b border-white/8">
+                    <th className="px-4 py-2 font-semibold">Artikel</th>
+                    <th className="px-2 py-2 font-semibold">Size</th>
+                    <th className="px-2 py-2 font-semibold hidden sm:table-cell">Produk</th>
+                    <th className="px-2 py-2 font-semibold text-right">Qty</th>
+                    <th className="px-2 py-2 font-semibold hidden md:table-cell">Terakhir</th>
+                    <th className="px-2 py-2" />
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-white/8">
+                  {groupRows.map((g) => (
+                    <tr key={`${g.artikel}-${g.sizeLabel}`}>
+                      <td className="px-4 py-2 font-mono font-semibold text-zinc-100">
+                        {g.kode || g.artikel}
+                      </td>
+                      <td className="px-2 py-2"><Badge tone="red">{g.sizeLabel}</Badge></td>
+                      <td className="px-2 py-2 text-xs text-zinc-300 hidden sm:table-cell max-w-[220px] truncate">{g.deptDetail || g.modul || '-'}</td>
+                      <td className="px-2 py-2 text-right font-bold">{g.qty}</td>
+                      <td className="px-2 py-2 text-xs text-zinc-400 hidden md:table-cell">{jam(g.lastTs)} WIB</td>
+                      <td className="px-2 py-2 text-right">
+                        <button
+                          className="text-zinc-400 hover:text-rose-400 p-1"
+                          title="Batalkan entri scan terakhir grup ini"
+                          onClick={() => {
+                            const entry = session.recent.find((e) => e.artikel === g.artikel && e.sizeLabel === g.sizeLabel)
+                            if (entry) void undo(entry.id)
+                          }}
+                        >
+                          <Icon name="x" className="w-4 h-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {/* pager sesi hari ini — 50 grup per halaman */}
+            {groupPages > 1 && (
+              <div className="flex items-center justify-between gap-2 px-4 py-3 border-t border-white/8">
+                <span className="text-xs text-zinc-400">
+                  Halaman {curGroupPage} dari {groupPages} — {angka(sortedGroups.length)} grup (50/halaman)
+                </span>
+                <div className="flex gap-2">
+                  <Button variant="secondary" size="sm" disabled={curGroupPage <= 1} onClick={() => setGroupPage(curGroupPage - 1)}>
+                    <Icon name="left" className="w-4 h-4" /> Sebelumnya
+                  </Button>
+                  <Button variant="secondary" size="sm" disabled={curGroupPage >= groupPages} onClick={() => setGroupPage(curGroupPage + 1)}>
+                    Berikutnya <Icon name="right" className="w-4 h-4" />
+                  </Button>
+                </div>
+              </div>
+            )}
+          </>
         ) : (
           <EmptyState
             title="Belum ada scan hari ini"
             desc="Scan barcode barang masuk dengan scanner laptop atau kamera HP, atau upload Excel dengan template. Setiap masukan langsung menambah Stock Real Pop Up."
           />
+        )}
+      </Card>
+
+      {/* Riwayat scan (log) — terpaginasi server-side, 50 baris per halaman */}
+      <Card>
+        <CardHeader
+          title={`Riwayat Scan${session ? ` — ${angka(session.log.total)} entri · ${angka(session.log.qty)} pcs` : ''}`}
+          desc="Log entri scan terbaru (terbaru duluan). Batas log 2.000 entri — total patokan tetap benar karena dihitung dari Stock Real."
+        />
+        {session && session.log.rows.length > 0 ? (
+          <>
+            <div className="overflow-x-auto scrollbar-thin">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-[11px] uppercase tracking-wide text-zinc-400 border-b border-white/8">
+                    <th className="px-4 py-2 font-semibold">Barcode</th>
+                    <th className="px-2 py-2 font-semibold">Artikel</th>
+                    <th className="px-2 py-2 font-semibold">Size</th>
+                    <th className="px-2 py-2 font-semibold hidden sm:table-cell">Produk</th>
+                    <th className="px-2 py-2 font-semibold text-right">Qty</th>
+                    <th className="px-2 py-2 font-semibold hidden md:table-cell">Waktu</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/8">
+                  {session.log.rows.map((e) => (
+                    <tr key={e.id} className="hover:bg-white/5">
+                      <td className="px-4 py-2 font-mono text-xs text-zinc-300">{e.barcode}</td>
+                      <td className="px-2 py-2 font-mono font-semibold text-zinc-100">{e.artikel}</td>
+                      <td className="px-2 py-2"><Badge tone="red">{e.sizeLabel}</Badge></td>
+                      <td className="px-2 py-2 text-xs text-zinc-300 hidden sm:table-cell max-w-[220px] truncate">{e.deptDetail || e.modul || '-'}</td>
+                      <td className="px-2 py-2 text-right font-bold">+{e.qty}</td>
+                      <td className="px-2 py-2 text-xs text-zinc-400 hidden md:table-cell whitespace-nowrap">{tanggalID(e.ts.slice(0, 10))} · {jam(e.ts)} WIB</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {session.log.total > session.log.pageSize && (
+              <div className="flex items-center justify-between gap-2 px-4 py-3 border-t border-white/8">
+                <span className="text-xs text-zinc-400">
+                  Halaman {session.log.page} dari {Math.ceil(session.log.total / session.log.pageSize)} — {angka(session.log.total)} entri (50/halaman)
+                </span>
+                <div className="flex gap-2">
+                  <Button variant="secondary" size="sm" disabled={session.log.page <= 1} onClick={() => setLogPage((p) => Math.max(1, p - 1))}>
+                    <Icon name="left" className="w-4 h-4" /> Sebelumnya
+                  </Button>
+                  <Button variant="secondary" size="sm" disabled={session.log.page >= Math.ceil(session.log.total / session.log.pageSize)} onClick={() => setLogPage((p) => p + 1)}>
+                    Berikutnya <Icon name="right" className="w-4 h-4" />
+                  </Button>
+                </div>
+              </div>
+            )}
+          </>
+        ) : (
+          <EmptyState title="Log scan kosong" desc="Belum ada entri scan tersimpan — scan barcode atau upload Excel stock masuk." />
         )}
       </Card>
 
