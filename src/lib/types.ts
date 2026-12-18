@@ -903,6 +903,9 @@ export interface HistoryResponse {
     terjual: number
     sisa: number
   }
+  /** masuk yang tidak tersimpan per tanggal (log scan hanya menyimpan entri terbaru)
+   *  — sudah termasuk di patokan.masuk; ditampilkan sbg baris penjelas di timeline */
+  unrecordedMasuk?: { qty: number; beforeDate: string } | null
 }
 
 /** POST /api/restore — hasil pemulihan DB dari file backup */

@@ -117,6 +117,21 @@ export async function GET(req: NextRequest) {
     .slice(0, 14)
     .map(([d, v]) => ({ date: d, masuk: v.masuk, keluar: v.keluar, jual: v.jual, net: v.masuk - v.keluar - v.jual }))
 
+  // rekonsiliasi dgn patokan: scan yang lebih lama dari catatan riwayat — log scan hanya
+  // menyimpan entri terbaru, jadi sebagian masuk lama tidak tersimpan per tanggal.
+  // Dikirim sebagai baris penjelas di timeline supaya Total Masuk di patokan selalu bisa
+  // dipertanggungjawabkan dari halaman ini (tidak pernah negatif — clamp jaga-jaga).
+  const histMasukSum = hist.reduce((s, h) => (h.type === 'MASUK' && h.status === 'DITERIMA' ? s + h.qty : s), 0)
+  const unrecordedQty = patokan.masuk - histMasukSum
+  let unrecordedMasuk: HistoryResponse['unrecordedMasuk'] = null
+  if (unrecordedQty > 0) {
+    const dates = hist
+      .filter((h) => h.type === 'MASUK' && h.status === 'DITERIMA')
+      .map((h) => h.receivedDate || h.date)
+      .sort()
+    unrecordedMasuk = { qty: unrecordedQty, beforeDate: dates[0] || date }
+  }
+
   const res: HistoryResponse = {
     date,
     perArtikel,
@@ -124,6 +139,7 @@ export async function GET(req: NextRequest) {
     recent,
     summary: { masukQty, keluarQty, jualQty, netQty: masukQty - keluarQty - jualQty },
     patokan,
+    unrecordedMasuk,
   }
   return NextResponse.json(res)
 }

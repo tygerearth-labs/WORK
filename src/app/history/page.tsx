@@ -205,6 +205,16 @@ export default function HistoryPage() {
                     </td>
                   </tr>
                 ))}
+                {data.unrecordedMasuk && (
+                  <tr className="text-[11px] text-zinc-400">
+                    <td colSpan={5} className="px-4 py-2 leading-relaxed">
+                      ± <b className="text-emerald-300">{angka(data.unrecordedMasuk.qty)} pcs</b> masuk sebelum{' '}
+                      <b className="text-zinc-200">{tanggalID(data.unrecordedMasuk.beforeDate)}</b> — tidak tersimpan per
+                      tanggal (log scan hanya menyimpan entri terbaru), sudah termasuk dalam <b>Total Masuk</b> di strip
+                      patokan.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
