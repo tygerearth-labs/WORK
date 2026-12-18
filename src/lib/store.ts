@@ -149,29 +149,39 @@ function migrateSalesImports(db: DB): boolean {
   }
   // koreksi stock bag masa lalu: penjualan bag lama yang belum pernah motong stock real
   if (repairBagStock(db)) changed = true
-  // rebuild history scan: entri MASUK scan/upload di histLog DIBUANG lalu dibangun
-  // ulang dari scanLog (sumber tunggal) — entri salah dari builder lama ikut terbuang,
-  // halaman History & Analisa selalu bisa direkonsiliasi dgn barang yang benar-benar
-  // discan, termasuk setelah restore backup lama
+  // rekonsiliasi history scan: entri yg masih ada di scanLog dibangun ulang dari sana,
+  // entri scan lama (sudah terpotong dari log) dipertahankan sebatas angka masuk per
+  // baris stock real — supaya halaman History & Analisa selalu bisa direkonsiliasi dgn
+  // barang yang benar-benar discan, termasuk setelah restore backup lama
   if (rebuildHistFromScanLog(db)) changed = true
   return changed
 }
 
 /**
- * Rebuild ledger history untuk entri scan/upload masuk — REPLACE, bukan tambah.
- * SEMUA entri histLog reason SCAN/UPLOAD dibuang lalu dibangun ulang dari scanLog
- * (sumber tunggal: scan barcode & upload Excel masuk sama-sama menulis scanLog dgn
- * srcId). Versi lama fungsi ini hanya MENAMBAH entri yang belum ada (dedupe by
- * srcId) — entri salah dari builder versi sebelumnya menempel selamanya dan membuat
- * "Barang Masuk" History menampilkan angka lampau yang salah (kasus 4.630).
- * Ref & reason asli (mis. nama file upload) diwariskan dari entri lama yang cocok.
- * Idempoten: kalau hasil rebuild identik dengan kondisi sekarang, tidak ada tulis.
+ * Rebuild ledger history untuk entri scan/upload masuk — REKONSILIASI, bukan purge mentah.
+ *
+ * Sumber kebenaran:
+ *  1. Entri histLog yang srcId-nya MASIH ADA di scanLog → dibangun ulang dari scanLog
+ *     (qty/tanggal dari log; ref & reason asli diwariskan). Entri salah dgn srcId sama
+ *     otomatis terganti (kasus 4.630 versi lama).
+ *  2. Entri scan lama yang SUDAH TERPOTONG dari scanLog (batas entri) hanya hidup di
+ *     histLog — srcId-nya "menggantung". Entri ini DIPERTAHANKAN, kalau dibuang total
+ *     riwayat jatuh (regresi "Total Scan jadi 1.100 padahal patokan 1.5xx").
+ *  3. Pemeliharaan entri lama dibatasi ANGKA MASUK per baris stock real:
+ *     budget(baris) = rekonstruksi masuk baris (qty + terjual + keluar − adjust, sama
+ *     dgn totalMasukOf) − Σ qty yang sudah terwakili di scanLog. Entri lama disisakan
+ *     terlama-dulu sebatas budget — sisa data salah dari builder lama yang melebihi
+ *     angka masuk baris otomatis terbuang, dan total riwayat TIDAK PERNAH melebihi
+ *     patokan. Entri yang baris stock real-nya sudah tak ada (mis. setelah reset) dibuang.
+ *
+ * Idempoten: kalau hasil rekonsiliasi identik dengan kondisi sekarang, tidak ada tulis.
  */
 function rebuildHistFromScanLog(db: DB): boolean {
   db.histLog ??= []
-  const isMasukScan = (h: HistEntry) => h.reason === 'SCAN' || h.reason === 'UPLOAD'
+  const isMasukScan = (h: HistEntry) => h.type === 'MASUK' && (h.reason === 'SCAN' || h.reason === 'UPLOAD')
+  const rowKey = (artikel: string, sizeLabel: string) => `${artikel.toUpperCase()}|${normLabel(sizeLabel)}`
   const prevBySrc = new Map(db.histLog.filter((h) => h.srcId).map((h) => [h.srcId as string, h]))
-  const want: HistEntry[] = db.scanLog.map((e) => {
+  const rebuilt: HistEntry[] = db.scanLog.map((e) => {
     const p = prevBySrc.get(e.id)
     return {
       id: `rb-${e.id}`,
@@ -195,12 +205,44 @@ function rebuildHistFromScanLog(db: DB): boolean {
       modul: e.modul,
     }
   })
-  // idempoten: bandingkan sidik jari (srcId, qty, tanggal) entri scan sekarang vs hasil rebuild
+  // budget per baris = rekonstruksi masuk baris − yang sudah terwakili scanLog
+  const rebuiltSum = new Map<string, number>()
+  for (const h of rebuilt) {
+    const k = rowKey(h.artikel, h.sizeLabel)
+    rebuiltSum.set(k, (rebuiltSum.get(k) || 0) + h.qty)
+  }
+  const maps = flowMapsOf(db)
+  const budget = new Map<string, number>()
+  for (const r of db.stockReal) {
+    const u = normLabel(r.sizeLabel)
+    const truth = Math.max(0, r.qty + flowAt(maps.sold, r.artikel, u) + flowAt(maps.out, r.artikel, u) - flowAt(maps.adj, r.artikel, u))
+    const k = rowKey(r.artikel, r.sizeLabel)
+    budget.set(k, Math.max(0, truth - (rebuiltSum.get(k) || 0)))
+  }
+  // kandidat entri lama (srcId menggantung / era tanpa srcId) — sisakan terlama dulu sebatas budget
+  const scanIds = new Set(db.scanLog.map((e) => e.id))
+  const cand = db.histLog
+    .filter((h) => isMasukScan(h) && (!h.srcId || !scanIds.has(h.srcId)))
+    .sort((a, b) => a.ts.localeCompare(b.ts))
+  const kept: HistEntry[] = []
+  const used = new Map<string, number>()
+  for (const h of cand) {
+    const k = rowKey(h.artikel, h.sizeLabel)
+    const b = budget.get(k)
+    if (b === undefined) continue // baris stock real sudah tak ada → buang
+    const u = used.get(k) || 0
+    if (u + h.qty <= b) {
+      kept.push(h)
+      used.set(k, u + h.qty)
+    }
+  }
+  // idempoten: bandingkan sidik jari (srcId/id, qty, tanggal) entri scan sekarang vs hasil
   const sig = (h: HistEntry) => `${h.srcId ?? h.id}\u0001${h.qty}\u0001${h.receivedDate || h.date}`
+  const wantSig = [...rebuilt, ...kept].map(sig).sort().join('|')
   const cur = db.histLog.filter(isMasukScan)
-  if (cur.length === want.length && cur.map(sig).sort().join('|') === want.map(sig).sort().join('|')) return false
+  if (cur.length === rebuilt.length + kept.length && cur.map(sig).sort().join('|') === wantSig) return false
   const rest = db.histLog.filter((h) => !isMasukScan(h))
-  let merged = [...rest, ...want].sort((a, b) => a.ts.localeCompare(b.ts))
+  let merged = [...rest, ...kept, ...rebuilt].sort((a, b) => a.ts.localeCompare(b.ts))
   if (merged.length > HIST_MAX) merged = merged.slice(-HIST_MAX)
   db.histLog = merged
   return true
