@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import {
   ensureDB, mutate, normLabel, dayBangkok, todayBangkok,
-  upsertStockRow, globalQOf, findMasterByArtikel, findStockRow, addHist,
+  upsertStockRow, flowMapsOf, globalQOf, findMasterByArtikel, findStockRow, addHist,
 } from '@/lib/store'
 import { parseStockRows } from '@/lib/stock-xlsx'
 import type { DB, OutEntry, SizeRow } from '@/lib/types'
@@ -50,6 +50,7 @@ export async function POST(req: NextRequest) {
 
     const errors: { row: number; input: string; message: string }[] = [...parsed.errors]
     const result = await mutate((d: DB) => {
+      const flowMaps = flowMapsOf(d) // sekali per mutasi — dipakai counter keluar kumulatif
       const acc = new Map<string, UploadGroup>()
       for (const row of parsed.rows) {
         const input = `${row.artikel}${row.sizeCode || row.sizeLabel}`
@@ -89,7 +90,7 @@ export async function POST(req: NextRequest) {
           hjp: masterItems[0]?.hjp,
           modul: masterItems[0]?.modul,
         }
-        const st2 = upsertStockRow(d, row.artikel, sizeRow.code, sizeRow.label, -row.qty)
+        const st2 = upsertStockRow(d, row.artikel, sizeRow.code, sizeRow.label, -row.qty, { kind: 'keluar', maps: flowMaps })
         d.outLog.push(entry)
         // HISTORY: upload Excel keluar (SJ/retur digabung) — status DIKIRIM
         addHist(d, {

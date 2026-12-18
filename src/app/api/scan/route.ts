@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { barcodeCandidates } from '@/lib/barcode'
 import {
   ensureDB, mutate, todayBangkok, dayBangkok, normLabel,
-  upsertStockRow, globalQOf, findMasterByArtikel, addHist,
+  upsertStockRow, flowMapsOf, globalQOf, findMasterByArtikel, addHist,
 } from '@/lib/store'
 import type { DB, MasterBrief, ScanEntry } from '@/lib/types'
 
@@ -109,7 +109,7 @@ export async function POST(req: NextRequest) {
   }
 
   const result = await mutate((d) => {
-    const row = upsertStockRow(d, artikel, code, sizeLabel, qty)
+    const row = upsertStockRow(d, artikel, code, sizeLabel, qty, { kind: 'masuk', maps: flowMapsOf(d) })
     d.scanLog.push(entry)
     if (d.scanLog.length > 1000) d.scanLog = d.scanLog.slice(-1000)
     // HISTORY: barang discan di toko = sudah DITERIMA (langsung masuk stock real)

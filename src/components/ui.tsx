@@ -1,6 +1,7 @@
 'use client'
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { cacheGet, cachePut } from '@/lib/offline/idb'
 
 // ---------- util ----------
 
@@ -83,10 +84,20 @@ export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   if (method !== 'GET') {
     apiCacheClear()
     const isForm = init?.body instanceof FormData
-    const res = await fetch(url, {
-      ...init,
-      headers: isForm ? init?.headers : { 'Content-Type': 'application/json', ...(init?.headers || {}) },
-    })
+    let res: Response
+    try {
+      res = await fetch(url, {
+        ...init,
+        headers: isForm ? init?.headers : { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+      })
+    } catch (e) {
+      // offline / jaringan drop saat MENULIS data — tidak ada salinan yang bisa
+      // dilayani untuk mutasi; antrean offline (outbox) adalah Fase 2.
+      if (e instanceof TypeError || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+        throw new Error('Tidak ada internet — perubahan belum bisa disimpan. Sambungkan internet lalu coba lagi.')
+      }
+      throw e
+    }
     const j = await res.json().catch(() => ({}))
     const out = parseApiResult<T>(res, j)
     apiCacheClear() // bersihkan sekali lagi — GET paralel yang resolve belakangan tak boleh menimpa
@@ -115,7 +126,26 @@ export async function api<T>(url: string, init?: RequestInit): Promise<T> {
       const j = await res.json().catch(() => ({}))
       const out = parseApiResult<T>(res, j)
       apiCache.set(url, { ts: Date.now(), data: out })
+      // Salin ke IndexedDB (Fase 1): sumber data saat offline. Fire-and-forget —
+      // kegagalan penyimpanan lokal tidak boleh mengganggu tampilan.
+      void cachePut(url, out)
       return out
+    })
+    .catch(async (e) => {
+      // Jaringan gagal (offline/drop) — layani salinan terakhir dari IndexedDB.
+      // HTTP error (4xx/5xx) tetap dilempar: itu jawaban server, bukan kondisi offline.
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false
+      const netErr = e instanceof TypeError
+      if (!offline && !netErr) throw e
+      const entry = await cacheGet(url)
+      if (entry) {
+        if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('pop-offline-hit'))
+        apiCache.set(url, { ts: Date.now(), data: entry.data })
+        return entry.data as T
+      }
+      throw offline
+        ? new Error('Tidak ada internet dan belum ada salinan data untuk halaman ini. Sambungkan internet sekali agar halaman tersalin di perangkat.')
+        : e
     })
     .finally(() => { apiInflight.delete(url) })
   apiInflight.set(url, p as Promise<unknown>)

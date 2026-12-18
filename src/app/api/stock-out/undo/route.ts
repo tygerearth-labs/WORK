@@ -11,7 +11,7 @@ export async function POST(req: NextRequest) {
     const idx = db.outLog.findIndex((e) => e.id === id)
     if (idx === -1) return { error: 'Entri stock keluar tidak ditemukan' }
     const entry = db.outLog[idx]
-    upsertStockRow(db, entry.artikel, entry.sizeCode, entry.sizeLabel, entry.qty)
+    upsertStockRow(db, entry.artikel, entry.sizeCode, entry.sizeLabel, entry.qty, { kind: 'keluar-undo' })
     db.outLog.splice(idx, 1)
     removeHistBySrc(db, id)
     return { ok: true, artikel: entry.artikel, sizeLabel: entry.sizeLabel, qty: entry.qty }

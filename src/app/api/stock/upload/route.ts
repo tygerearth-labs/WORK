@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import {
   ensureDB, mutate, normLabel, dayBangkok,
-  upsertStockRow, globalQOf, findMasterByArtikel, addHist,
+  upsertStockRow, flowMapsOf, globalQOf, findMasterByArtikel, addHist,
 } from '@/lib/store'
 import { parseStockRows } from '@/lib/stock-xlsx'
 import type { ScanEntry, SizeRow } from '@/lib/types'
@@ -48,6 +48,7 @@ export async function POST(req: NextRequest) {
 
     const errors: { row: number; input: string; message: string }[] = [...parsed.errors]
     const result = await mutate((d) => {
+      const flowMaps = flowMapsOf(d) // sekali per mutasi — dipakai counter stock awal
       const acc = new Map<string, UploadGroup>()
       for (const row of parsed.rows) {
         const input = `${row.artikel}${row.sizeCode || row.sizeLabel}`
@@ -78,7 +79,7 @@ export async function POST(req: NextRequest) {
           modul: masterItems[0]?.modul,
           masterQ: globalQOf(d, row.artikel).q,
         }
-        const st = upsertStockRow(d, row.artikel, sizeRow.code, sizeRow.label, row.qty)
+        const st = upsertStockRow(d, row.artikel, sizeRow.code, sizeRow.label, row.qty, { kind: 'masuk', maps: flowMaps })
         d.scanLog.push(entry)
         // HISTORY: upload Excel masuk = barang sudah diterima di toko
         addHist(d, {

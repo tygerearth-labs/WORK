@@ -80,7 +80,7 @@ adalah kompromi terukur yang mencegah oversell di sumbernya — diadopsi.**
 | Fase | Isi | Selesai |
 |---|---|---|
 | 0 | Fondasi hemat kuota (cache + dedupe + version check) + perbaikan jalur tulis & validasi transaksi | Ya — lihat `OPTIMASI-DB.md` |
-| 1 | Device identity + repository pattern + IndexedDB (baca offline) | Belum |
+| 1 | Device identity + repository pattern + IndexedDB (baca offline) | **Ya (2026-12-18)** — lihat bagian 7 |
 | 2 | Local transaction engine + transaction outbox (antrean berurutan, `eventId` UUID) | Belum |
 | 3 | Batch delta sync + penerapan server (server sequence, unique index idempotency) | Belum |
 | 4 | Device allocation + conflict resolution per domain transaksi | Belum |
@@ -95,3 +95,70 @@ Migrasi 1-dokumen → event log wajib mempertahankan **urutan transaksi**
 (server sequence), **idempotency** (`eventId` + unique index), dan
 **rekonsiliasi stok** (ledger replay + snapshot genesis dari doc JSON saat
 ini). Rincian lengkap: `OPTIMASI-DB.md` → "Batasan migrasi".
+
+## 7. Fase 1 — hasil implementasi & pengujian (2026-12-18)
+
+Implementasi additif: TIDAK mengubah workflow produksi, tidak mengubah kontrak
+API, tidak mengubah jalur tulis (semua mutasi tetap butuh internet — antrean
+offline adalah Fase 2).
+
+### Yang dibangun
+
+| Komponen | File | Isi |
+|---|---|---|
+| IndexedDB wrapper | `src/lib/offline/idb.ts` | DB `popwork-offline` (store `responses` per-URL + `meta`); semua fungsi aman-gagal, tak pernah merusak UI |
+| Device identity | `src/lib/offline/device.ts` | UUID sekali-per-perangkat (localStorage) + nama perangkat yang bisa diedit |
+| Repository | `src/lib/offline/repo.ts` | `exportOffline` / `importOffline` / `clearOffline` / `offlineStats` + permintaan persistent storage |
+| Integrasi api() | `src/components/ui.tsx` | GET sukses → salin ke IndexedDB (fire-and-forget); GET gagal jaringan → layani salinan terakhir; mutasi offline → pesan jelas (Fase 2) |
+| Service worker | `public/sw.js` | Precache seluruh halaman utama saat install; navigasi network-first + fallback cache; API tetap tanpa cache SW (data offline = IndexedDB, satu lapis saja) |
+| Banner offline | `src/components/offline-banner.tsx` + `shell.tsx` | Muncul hanya saat `navigator.onLine === false` |
+| Kartu Settings | `src/app/settings/page.tsx` | ID + nama perangkat, jumlah salinan, storage, proteksi hapus otomatis, Export / Pulihkan / Hapus salinan |
+
+### Bukti target Fase 1 (uji produksi lokal + Chrome headless, emulasi offline)
+
+| Target | Hasil | Bukti |
+|---|---|---|
+| App bisa dibuka tanpa internet | **LOLOS** | `set offline on` + reload: `/`, `/master`, `/stock`, `/settings` semua terbuka penuh (SW precache + fallback navigasi) |
+| Master & stok terakhir tetap terbaca | **LOLOS** | Offline: Master 25 baris tabel; Stock Real 17 baris + StatCards (Masuk 16 / Terjual 17 / Sisa −1); Dashboard "Stock Real Pop Up −1, 17 baris" — angka konsisten antar halaman |
+| Data lokal tidak hilang setelah ditutup-dibuka | **LOLOS** (dalam konteks hidup) | Salinan IndexedDB bertahan lintas reload & navigasi; lintas-restart perangkat dijamin standar IndexedDB + permintaan `navigator.storage.persist()` (badge "aktif") — diuji manual di perangkat asli (langkah di bawah) |
+| Perangkat punya identitas unik | **LOLOS** | `popwork-device-id` UUID stabil lintas reload; tampil & bisa disalin di Settings |
+| Database lokal bisa diekspor & dipulihkan | **LOLOS** | Export via tombol asli → toast "Salinan offline diunduh (2 entri)"; Pulihkan via input file asli → entri uji `/api/test-probe` ditulis, salinan lama diganti, halaman reload & salinan segar otomatis di-cache ulang |
+
+Catatan alat uji: profil browser headless bersifat sementara — konteks baru
+tidak membawa SW lama, sehingga pengujian "tutup browser lalu offline" tidak
+dapat disimulasikan otomatis. Di perangkat nyata SW + IndexedDB persisten di
+profil browser.
+
+### Langkah uji manual di perangkat asli (HP/laptop)
+
+1. Buka aplikasi online, jelajahi Home/Scan/Stock/Master sekali (salinan &
+   chunk JS otomatis tersimpan).
+2. Aktifkan mode pesawat → buka ulang app dari ikon PWA → halaman terbuka dengan
+   banner "Mode offline" dan data terakhir terbaca.
+3. Tutup total app/browser → buka lagi (masih offline) → data & ID perangkat tetap.
+4. Settings → Export Data Offline (file JSON tersimpan) → Hapus Salinan →
+   Pulihkan dari File (pilih file tadi) → salinan kembali.
+5. Online lagi → scan/ubah data → salinan otomatis diperbarui (angka menyatu).
+
+### Tambahan Des 2026 — ledger adjust (langkah ke arah apply(event) murni)
+
+Persamaan stock per artikel+ukuran kini eksplisit dan ter-audit:
+
+    SISA = MASUK (stock awal) − KELUAR (SJ) − TERJUAL (penjualan) + ADJUST (selisih)
+
+- MASUK & KELUAR jadi **counter kumulatif** di baris stockReal (`masukTotal` /
+  `keluarTotal`) — kebal batas log (outLog 2.000 / scanLog 1.000 yang dulu membuat
+  rekonstruksi "Masuk (Scan)" rancu). Inisialisasi lazy dari rekonstruksi pra-event;
+  baris lama tetap direkonstruksi.
+- ADJUST punya **ledger `adjustLog`** (maks 2.000) yang WAJIB ber-keterangan —
+  adjust manual (`/api/stock/adjust`) dan adjust hasil opname (`action: 'adjust'`
+  di `/api/controlling`, acuan QTY = sisa stock aktual per ukuran). Dulu adjust
+  diam-diam merusak angka masuk; kini masuk tetap acuan scan.
+- Ini pratinjau kecil dari kontrak Fase 5: satu event → satu efek stok yang pasti,
+  ber-keterangan, dan dapat direplay (adjustLog = event log koreksi).
+
+### Yang sengaja TIDAK diubah di Fase 1
+
+- Semua endpoint & kontrak API, semua jalur tulis (server tetap sumber kebenaran).
+- `api()` non-GET tanpa antrean — offline menolak dengan pesan (Fase 2 = outbox).
+- SW TIDAK meng-cache respons API (hindari dua lapis cache data: SW + IndexedDB).

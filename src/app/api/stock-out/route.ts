@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { barcodeCandidates } from '@/lib/barcode'
 import {
   ensureDB, mutate, todayBangkok, dayBangkok, normLabel,
-  upsertStockRow, globalQOf, findMasterByArtikel, findStockRow, addHist, BizError,
+  upsertStockRow, flowMapsOf, globalQOf, findMasterByArtikel, findStockRow, addHist, BizError,
 } from '@/lib/store'
 import type { DB, MasterBrief, OutEntry } from '@/lib/types'
 
@@ -149,7 +149,7 @@ export async function POST(req: NextRequest) {
           `Stock real tidak cukup: sisa ${rowNow.qty} pcs untuk ${info?.kode || artikel} size ${sizeLabel} (diminta ${qty} pcs).`,
           { artikel, sizeLabel, sisa: rowNow.qty })
       }
-      const r2 = upsertStockRow(d, artikel, code, sizeLabel, -qty)
+      const r2 = upsertStockRow(d, artikel, code, sizeLabel, -qty, { kind: 'keluar', maps: flowMapsOf(d) })
       d.outLog.push(entry)
       if (d.outLog.length > 2000) d.outLog = d.outLog.slice(-2000)
       // HISTORY: barang keluar (SJ/retur digabung) — status DIKIRIM, konfirmasi DITERIMA di halaman History

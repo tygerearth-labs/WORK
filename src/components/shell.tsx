@@ -7,6 +7,7 @@ import { cx, Icon } from './ui'
 import { usePwa } from './pwa'
 import VisitorFab from './visitor-fab'
 import LookSizeFab from './look-size'
+import OfflineBanner from './offline-banner'
 
 const NAV = [
   { href: '/', label: 'Home', icon: 'home' },
@@ -139,7 +140,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main className="flex-1 px-3 md:px-6 py-4 md:py-6 max-w-6xl w-full mx-auto pb-24 md:pb-8">{children}</main>
+        <main className="flex-1 px-3 md:px-6 py-4 md:py-6 max-w-6xl w-full mx-auto pb-24 md:pb-8">
+          <OfflineBanner />
+          {children}
+        </main>
 
         {/* Bottom nav mobile — kaca mengambang, 1 baris scroll horizontal biar tidak numpuk */}
         <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 glass-strong pb-[env(safe-area-inset-bottom)]">

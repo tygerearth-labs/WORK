@@ -25,6 +25,26 @@ export interface StockRow {
   qty: number
   updatedAt: string
   auto?: boolean // dibuat otomatis oleh pengurangan penjualan (real tidak discan)
+  /** Acuan stock awal kumulatif (scan masuk + input Excel masuk) — kebal batas log.
+   * Null pada baris lama: total masuk direkonstruksi (qty + terjual + keluar - adjust). */
+  masukTotal?: number
+  /** Acuan total keluar kumulatif (SJ/retur) — kebal batas log outLog. */
+  keluarTotal?: number
+}
+
+/** Satu koreksi stock real (adjust manual / hasil opname) — SELALU ber-keterangan. */
+export interface StockAdjustEntry {
+  id: string
+  ts: string
+  date: string // YYYY-MM-DD Asia/Bangkok
+  artikel: string
+  sizeCode: string
+  sizeLabel: string
+  before: number
+  after: number
+  delta: number // after - before (plus = ekstra, minus = selisih hilang)
+  note: string // keterangan wajib — mis. "Opname 18/12: fisik 3, sistem 5"
+  src: 'adjust' | 'opname' // asal koreksi
 }
 
 export interface ScanEntry {
@@ -277,6 +297,8 @@ export interface DB {
   stockReal: StockRow[]
   scanLog: ScanEntry[]
   outLog: OutEntry[]
+  /** Ledger koreksi stock (adjust manual & hasil opname) — selalu ber-keterangan. Maks 2000 terakhir. */
+  adjustLog?: StockAdjustEntry[]
   /** Sesi Controlling (Cek Display / Stock Opname) — sesi aktif (tanpa finishedAt) + riwayat selesai */
   controlSessions?: ControlSession[]
   salesImports: SalesImport[]
@@ -341,11 +363,13 @@ export interface StockRowApi {
   kode: string // kode lengkap di master, contoh 120072612HT
   sizeCode: string
   sizeLabel: string
-  masuk: number // total discan masuk (qty sekarang + keluar + terjual)
-  keluar: number // total keluar via halaman Stock Keluar
+  masuk: number // STOCK AWAL — total pernah masuk (counter kumulatif, atau rekonstruksi qty + terjual + keluar - adjust)
+  keluar: number // total keluar via halaman Stock Keluar (counter kumulatif bila ada)
   real: number // stock real sekarang (sudah dikurangi penjualan diterapkan)
   sold: number
   sisa: number // sama dengan real (stock fisik tersisa)
+  adj: number // total koreksi adjust/opname per artikel+ukuran (plus/minus) — sisa = masuk - keluar - terjual + adj
+  lastAdjNote?: string // keterangan adjust terakhir baris ini
   updatedAt: string
   auto?: boolean
   dept: string
@@ -377,7 +401,7 @@ export interface StockListResponse {
   page: number
   pageSize: number
   depts: string[]
-  totals: { masuk: number; keluar: number; real: number; sold: number; sisa: number; issues: number }
+  totals: { masuk: number; keluar: number; real: number; sold: number; adj: number; sisa: number; issues: number }
   window: { from: string; to: string; days: number } // window analisa penjualan (7 hari, Asia/Bangkok)
   sold7Total: number // Σ terjual 7 hari (utk StatCard)
   brands: StockBrandRow[] // tabel analisa per brand (mengikuti filter pencarian/dept, TANPA filter status)
@@ -638,7 +662,7 @@ export interface RecentScanEntry extends ScanEntry {
 export interface SummaryResponse {
   master: { count: number; qty: number; importedAt?: string; filename?: string }
   sizes: { count: number; importedAt?: string; filename?: string }
-  stock: { rows: number; qty: number; negative: number }
+  stock: { rows: number; qty: number; negative: number; adjust: number }
   stockOut: { qty: number; count: number; todayQty: number; lastTs?: string }
   scan: { todayQty: number; todayCount: number; lastTs?: string }
   sales: { imports: number; qty: number; omzet: number; pending: number; appliedQty: number; omzetProduk: number; omzetBag: number; qtyProduk: number; qtyBag: number }

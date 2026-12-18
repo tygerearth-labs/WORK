@@ -1,9 +1,11 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, tanggalID, Badge, Button, Card, CardHeader, Icon, Input, Modal, useToast } from '@/components/ui'
+import { api, jam, tanggalID, Badge, Button, Card, CardHeader, Icon, Input, Modal, useToast } from '@/components/ui'
 import LogoLoader from '@/components/logo-loader'
 import { usePwa } from '@/components/pwa'
+import { getDeviceId, getDeviceName, getDeviceShortId, setDeviceName } from '@/lib/offline/device'
+import { clearOffline, exportOffline, importOffline, offlineStats, type OfflineStats } from '@/lib/offline/repo'
 import type { SizeRow } from '@/lib/types'
 
 export default function SettingsPage() {
@@ -15,8 +17,78 @@ export default function SettingsPage() {
   const [resetScope, setResetScope] = useState<string | null>(null)
   const [resetText, setResetText] = useState('')
   const sizeFileRef = useRef<HTMLInputElement>(null)
+  const offlineFileRef = useRef<HTMLInputElement>(null)
   const { toast } = useToast()
   const { canInstall, installed, promptInstall } = usePwa()
+
+  // ---------- Perangkat & Data Offline (Fase 1) ----------
+  const [devId, setDevId] = useState('')
+  const [devName, setDevName] = useState('')
+  const [devStats, setDevStats] = useState<OfflineStats | null>(null)
+
+  const refreshOffline = useCallback(() => {
+    void offlineStats().then(setDevStats).catch(() => setDevStats(null))
+  }, [])
+
+  useEffect(() => {
+    setDevId(getDeviceId())
+    setDevName(getDeviceName())
+    refreshOffline()
+  }, [refreshOffline])
+
+  const saveDevName = () => {
+    setDeviceName(devName)
+    toast('Nama perangkat disimpan', 'ok')
+  }
+
+  const copyDevId = async () => {
+    try {
+      await navigator.clipboard.writeText(devId)
+      toast('ID perangkat disalin', 'ok')
+    } catch {
+      toast('Tidak bisa menyalin — salin manual dari teks ID', 'err')
+    }
+  }
+
+  const doExportOffline = async () => {
+    try {
+      const data = await exportOffline()
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = `offline-popwork-${getDeviceShortId() || 'device'}.json`
+      a.click()
+      URL.revokeObjectURL(a.href)
+      toast(`Salinan offline diunduh (${data.entries.length} entri)`, 'ok')
+      refreshOffline()
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), 'err')
+    }
+  }
+
+  const doImportOffline = async (file: File) => {
+    try {
+      const text = await file.text()
+      const r = await importOffline(JSON.parse(text))
+      toast(`Data offline dipulihkan: ${r.entries} salinan. Halaman dimuat ulang…`, 'ok')
+      setTimeout(() => window.location.reload(), 900)
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), 'err')
+    }
+  }
+
+  const doClearOffline = () => {
+    if (!window.confirm('Hapus semua salinan offline di perangkat ini? Identitas perangkat tetap ada. Data server tidak terpengaruh.')) return
+    void clearOffline().then(() => {
+      toast('Salinan offline dihapus', 'info')
+      refreshOffline()
+    })
+  }
+
+  const byteStr = (n?: number): string => {
+    if (!n) return '-'
+    return n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`
+  }
 
   const load = useCallback(() => {
     setLoading(true)
@@ -75,7 +147,7 @@ export default function SettingsPage() {
     <div className="space-y-4">
       <div>
         <h1 className="text-lg md:text-xl font-extrabold text-white">Pengaturan</h1>
-        <p className="text-xs text-zinc-400 mt-0.5">Master size, format barcode, install aplikasi, dan reset data</p>
+        <p className="text-xs text-zinc-400 mt-0.5">Master size, format barcode, install aplikasi, perangkat offline, dan reset data</p>
       </div>
 
       {/* Install App (PWA) */}
@@ -104,6 +176,79 @@ export default function SettingsPage() {
                 </Button>
               )}
             </div>
+          </div>
+        </div>
+      </Card>
+
+      {/* Perangkat & Data Offline (Fase 1) */}
+      <Card>
+        <CardHeader title="Perangkat & Data Offline" desc="Fase 1 — salinan baca offline di perangkat ini (IndexedDB)" />
+        <div className="p-4 space-y-3">
+          <div className="glass-tile rounded-xl p-3 text-xs space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-zinc-400 shrink-0">Nama perangkat</span>
+              <div className="flex items-center gap-2">
+                <Input
+                  value={devName}
+                  onChange={(e) => setDevName(e.target.value)}
+                  placeholder={`otomatis: Perangkat-${getDeviceShortId() || '????'}`}
+                  className="w-44"
+                />
+                <Button size="sm" variant="secondary" onClick={saveDevName}>Simpan</Button>
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-zinc-400 shrink-0">ID perangkat</span>
+              <button
+                type="button"
+                onClick={() => void copyDevId()}
+                className="font-mono text-zinc-100 hover:text-rose-300 text-right break-all"
+                title="Klik untuk salin ID"
+              >
+                {devId || '—'}
+              </button>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-zinc-400">Salinan data</span>
+              <span className="text-zinc-100">{devStats ? `${devStats.entries} endpoint` : '—'}</span>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-zinc-400">Salinan terbaru</span>
+              <span className="text-zinc-100">{devStats?.newest ? `${tanggalID(devStats.newest)} ${jam(devStats.newest)} WIB` : '—'}</span>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-zinc-400">Pemakaian storage</span>
+              <span className="text-zinc-100">{devStats ? `${byteStr(devStats.usage)} dari ±${byteStr(devStats.quota)}` : '—'}</span>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-zinc-400">Proteksi hapus otomatis</span>
+              <Badge tone={devStats?.persisted ? 'green' : 'zinc'}>{devStats?.persisted ? 'aktif' : 'izin diminta'}</Badge>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="secondary" onClick={() => void doExportOffline()}>
+              <Icon name="download" className="w-4 h-4" /> Export Data Offline
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => offlineFileRef.current?.click()}>
+              <Icon name="upload" className="w-4 h-4" /> Pulihkan dari File
+            </Button>
+            <Button size="sm" variant="ghost" onClick={doClearOffline}>Hapus Salinan</Button>
+          </div>
+          <input
+            ref={offlineFileRef}
+            type="file"
+            accept=".json,application/json"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (f) void doImportOffline(f)
+              if (offlineFileRef.current) offlineFileRef.current.value = ''
+            }}
+          />
+          <div className="text-[11px] text-zinc-400">
+            Saat online, setiap halaman yang dibuka otomatis menyalin datanya ke perangkat — saat internet putus halaman tetap terbaca dari salinan ini.
+            Menulis data (scan, posting, dsb.) tetap butuh internet; antrean otomatis offline menyusul di Fase 2.
+            ID perangkat dipakai nanti untuk alokasi stok per perangkat. File export berisi salinan data (tanpa identitas perangkat tujuan saat dipulihkan — ID perangkat ini tidak ditimpa).
           </div>
         </div>
       </Card>

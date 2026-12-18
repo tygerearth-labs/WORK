@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { barcodeCandidates } from '@/lib/barcode'
 import {
   ensureDB, mutate, normLabel, findMasterByArtikel,
-  soldMapOf, outMapOf,
+  soldMapOf, outMapOf, adjustMapsOf, upsertStockRow, addAdjust, dayBangkok,
 } from '@/lib/store'
 import type {
   ControlBelumRow, ControlDisplayRow, ControlEntry, ControlGetResponse, ControlHistoryItem,
@@ -56,16 +56,26 @@ interface StockInfo {
 function stockInfoOf(db: DB): StockInfo {
   const sold = soldMapOf(db)
   const outM = outMapOf(db)
+  const { map: adjM } = adjustMapsOf(db)
+  // baris bag bisa ber-kode penuh sementara map penjualan pakai artikel9 — coba keduanya
+  const flowAt = (m: Map<string, number>, artikel: string, u: string): number => {
+    const v = m.get(`${artikel}|${u}`)
+    if (v !== undefined) return v
+    if (/^SPBOND/.test(artikel)) return m.get(`${artikel.slice(0, 9)}|${u}`) || 0
+    return 0
+  }
   const perArtikel = new Map<string, number>()
   const perSize = new Map<string, number>()
   const masukArtikel = new Map<string, number>()
   for (const r of db.stockReal) {
     const u = normLabel(r.sizeLabel)
-    const s = sold.get(`${r.artikel}|${u}`) || 0
-    const o = outM.get(`${r.artikel}|${u}`) || 0
+    const s = flowAt(sold, r.artikel, u)
+    const o = flowAt(outM, r.artikel, u)
+    const adj = flowAt(adjM, r.artikel, u)
     perArtikel.set(r.artikel, (perArtikel.get(r.artikel) || 0) + r.qty)
     perSize.set(`${r.artikel}|${u}`, (perSize.get(`${r.artikel}|${u}`) || 0) + r.qty)
-    masukArtikel.set(r.artikel, (masukArtikel.get(r.artikel) || 0) + r.qty + s + o)
+    // stock awal = sisa + terjual + keluar - adjust (konsisten dgn stockViewRows di store.ts)
+    masukArtikel.set(r.artikel, (masukArtikel.get(r.artikel) || 0) + Math.max(0, r.masukTotal ?? r.qty + s + o - adj))
   }
   return { perArtikel, perSize, masukArtikel }
 }
@@ -306,7 +316,59 @@ export async function POST(req: NextRequest) {
   const type = (body?.type === 'opname' ? 'opname' : 'display') as 'display' | 'opname'
   const action = String(body?.action || 'scan')
 
-  // ---------- aksi sesi: undo / deleteEntry / reset / finish ----------
+  // ---------- aksi sesi: undo / deleteEntry / reset / finish / adjust ----------
+  if (action === 'adjust') {
+    // ADJUST HASIL OPNAME: sinkronkan stock real ke fisik per ukuran — SELALU
+    // tercatat di ledger adjustLog berikut keterangan. Acuan qty = SISA STOCK
+    // AKTUAL (stock real sekarang), bukan stock awal.
+    const artikel = String(body?.artikel ?? '').toUpperCase().trim()
+    const note = String(body?.note ?? '').trim().slice(0, 200)
+    const sizeDeltas = Array.isArray(body?.sizes) ? body.sizes : []
+    if (!artikel || !note) {
+      return NextResponse.json({ ok: false, code: 'DATA_KURANG', message: 'Artikel dan keterangan adjust wajib diisi.' }, { status: 400 })
+    }
+    if (!db.master.items.some((i) => i.kode.startsWith(artikel))) {
+      return NextResponse.json({ ok: false, code: 'ARTIKEL_TIDAK_DITEMUKAN', message: `Artikel ${artikel} tidak ada di Master Stock.` }, { status: 404 })
+    }
+    const clean = sizeDeltas
+      .map((x: { label?: unknown; delta?: unknown }) => ({
+        label: String(x?.label ?? '').trim().toUpperCase(),
+        delta: Math.round(Number(x?.delta) || 0),
+      }))
+      .filter((x: { label: string; delta: number }) => x.label && x.delta)
+      .slice(0, 50)
+    if (clean.length === 0) {
+      return NextResponse.json({ ok: false, code: 'TIDAK_ADA_SELISIH', message: 'Tidak ada ukuran dengan selisih untuk di-adjust.' }, { status: 400 })
+    }
+    const out = await mutate((d) => {
+      const date = dayBangkok(new Date().toISOString())
+      const adjusted: { label: string; before: number; after: number; delta: number }[] = []
+      for (const sd of clean) {
+        const sizeRow = d.sizes.rows.find((r) => r.active && normLabel(r.label) === sd.label)
+        const code = sizeRow?.code || ''
+        const label = sizeRow?.label || sd.label
+        const before = d.stockReal.find((r) => r.artikel === artikel && normLabel(r.sizeLabel) === sd.label)?.qty ?? 0
+        const updated = upsertStockRow(d, artikel, code, label, sd.delta)
+        addAdjust(d, {
+          id: crypto.randomUUID(),
+          ts: new Date().toISOString(),
+          date,
+          artikel,
+          sizeCode: code,
+          sizeLabel: label,
+          before,
+          after: updated.qty,
+          delta: sd.delta,
+          note,
+          src: 'opname',
+        })
+        adjusted.push({ label, before, after: updated.qty, delta: sd.delta })
+      }
+      return { done: 'adjust' as const, adjusted }
+    })
+    return NextResponse.json({ ok: true, ...out })
+  }
+
   if (action !== 'scan') {
     const entryId = String(body?.entryId || '')
     const out = await mutate((d) => {

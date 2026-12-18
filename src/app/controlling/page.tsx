@@ -91,6 +91,9 @@ export default function ControllingPage() {
   const [histView, setHistView] = useState<HistView | null>(null)
   const [copied, setCopied] = useState(false)
   const [confirmDlg, setConfirmDlg] = useState<{ kind: 'reset' | 'finish' } | null>(null)
+  const [adjRow, setAdjRow] = useState<ControlOpnameRow | null>(null)
+  const [adjNote, setAdjNote] = useState('')
+  const [adjBusy, setAdjBusy] = useState(false)
 
   // ---- kamera (html5-qrcode) — pola sama dgn halaman Scan ----
   const [camera, setCamera] = useState<CameraState>('closed')
@@ -127,6 +130,42 @@ export default function ControllingPage() {
     try { navigator.vibrate?.(120) } catch { /* tidak semua browser punya vibrate */ }
     load(tab)
   }, [load, tab])
+
+  /** ADJUST HASIL OPNAME: sinkronkan stock real ke fisik per ukuran — ber-keterangan wajib */
+  const openAdjust = (x: ControlOpnameRow) => {
+    setAdjRow(x)
+    setAdjNote(`Opname ${tanggalID(new Date().toISOString())}: fisik ${x.fisik} pcs, sisa sistem ${x.real} pcs`)
+  }
+
+  const submitAdjust = async () => {
+    const x = adjRow
+    if (!x) return
+    const sizes = x.sizes
+      .filter((s) => s.fisik !== s.real)
+      .map((s) => ({ label: s.label, delta: s.fisik - s.real }))
+    if (sizes.length === 0) {
+      toast('Tidak ada ukuran berselisih pada artikel ini', 'warn')
+      return
+    }
+    setAdjBusy(true)
+    try {
+      const r = await api<{ ok: boolean; done: string; adjusted: { label: string; before: number; after: number }[] }>('/api/controlling', {
+        method: 'POST',
+        body: JSON.stringify({ type: 'opname', action: 'adjust', artikel: x.artikel, sizes, note: adjNote.trim() }),
+      })
+      if (r.ok) {
+        toast(`Stock disesuaikan ke fisik: ${r.adjusted.map((a) => `${a.label} ${a.before}→${a.after}`).join(', ')} — tercatat ber-keterangan`, 'ok')
+        setAdjRow(null)
+        load('opname')
+      } else {
+        toast('Adjust gagal', 'err')
+      }
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), 'err')
+    } finally {
+      setAdjBusy(false)
+    }
+  }
 
   const handleError = useCallback((msg: string) => {
     setLastErr({ message: msg })
@@ -496,8 +535,8 @@ export default function ControllingPage() {
       <>
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3 p-4 pb-0">
           <StatCard label="Fisik (scan)" value={angka(r.summary.totalFisik)} sub="hasil hitung fisik" tone="blue" />
-          <StatCard label="Sistem" value={angka(r.summary.totalReal)} sub="stock real pop up" />
-          <StatCard label="Selisih" value={angka(r.summary.totalSelisih)} sub="fisik - sistem" tone={r.summary.totalSelisih < 0 ? 'red' : r.summary.totalSelisih > 0 ? 'amber' : 'green'} />
+          <StatCard label="Sisa Sistem (aktual)" value={angka(r.summary.totalReal)} sub="sisa stock real sekarang — acuan opname" />
+          <StatCard label="Selisih" value={angka(r.summary.totalSelisih)} sub="fisik - sisa sistem" tone={r.summary.totalSelisih < 0 ? 'red' : r.summary.totalSelisih > 0 ? 'amber' : 'green'} />
           <StatCard label="Minus" value={angka(r.summary.minusCount)} sub={`${angka(r.summary.minusPcs)} pcs indikasi hilang`} tone="red" />
           <StatCard label="Plus" value={angka(r.summary.plusCount)} sub={`${angka(r.summary.plusPcs)} pcs ekstra`} tone="amber" />
         </div>
@@ -521,10 +560,11 @@ export default function ControllingPage() {
                 <tr className="text-left text-[11px] uppercase tracking-wide text-zinc-400 border-b border-white/8 bg-white/5">
                   <th scope="col" className="px-3 py-2 font-semibold">Kode</th>
                   <th scope="col" className="px-2 py-2 font-semibold">Produk</th>
-                  <th scope="col" className="px-2 py-2 font-semibold">Ukuran (fisik/sistem)</th>
+                  <th scope="col" className="px-2 py-2 font-semibold">Ukuran (fisik/sisa aktual)</th>
                   <th scope="col" className="px-2 py-2 font-semibold text-right">Fisik</th>
-                  <th scope="col" className="px-2 py-2 font-semibold text-right">Sistem</th>
+                  <th scope="col" className="px-2 py-2 font-semibold text-right">Sisa Aktual</th>
                   <th scope="col" className="px-2 py-2 font-semibold text-right">Selisih</th>
+                  {!isHist && <th scope="col" className="px-2 py-2 font-semibold text-center">Aksi</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/8">
@@ -542,16 +582,28 @@ export default function ControllingPage() {
                     <td className="px-2 py-2 text-right font-bold text-sky-200 tabular-nums">{x.fisik}</td>
                     <td className="px-2 py-2 text-right tabular-nums text-zinc-400">{x.real}</td>
                     <td className="px-2 py-2 text-right"><SelisihBadge selisih={x.selisih} status={x.status} /></td>
+                    {!isHist && (
+                      <td className="px-2 py-2 text-center">
+                        {x.selisih !== 0 ? (
+                          <Button size="sm" variant="secondary" onClick={() => openAdjust(x)} title="Sinkronkan sisa stock real ke jumlah fisik per ukuran — tercatat ber-keterangan di ledger adjust">
+                            Adjust
+                          </Button>
+                        ) : (
+                          <span className="text-[10px] text-zinc-500">cocok</span>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))}
                 {filtered.length === 0 && (
-                  <tr><td colSpan={6} className="px-3 py-4 text-center text-xs text-zinc-400">Tidak ada baris untuk filter ini.</td></tr>
+                  <tr><td colSpan={isHist ? 6 : 7} className="px-3 py-4 text-center text-xs text-zinc-400">Tidak ada baris untuk filter ini.</td></tr>
                 )}
               </tbody>
             </table>
           </div>
           <div className="mt-2 text-[10px] text-zinc-400">
-            Minus = fisik lebih sedikit dari catatan sistem (indikasi hilang/salah catat) · Plus = fisik lebih banyak (ekstra / masuk belum tercatat) · angka ukuran = fisik/sistem.
+            Minus = fisik lebih sedikit dari SISA STOCK AKTUAL sistem (indikasi hilang/salah catat) · Plus = fisik lebih banyak (ekstra / masuk belum tercatat) · angka ukuran = fisik/sisa aktual.
+            Tombol <b>Adjust</b> menyamakan sisa stock real dengan fisik per ukuran — WAJIB keterangan, tercatat di ledger adjust &amp; terlihat sebagai komponen Adjust di halaman Stock Real (angka Masuk/stock awal tidak berubah).
           </div>
         </div>
       </>
@@ -811,6 +863,69 @@ export default function ControllingPage() {
       </Modal>
 
       {/* Modal riwayat */}
+      {/* Modal ADJUST hasil opname — sinkron sisa stock real ke fisik, wajib keterangan */}
+      <Modal open={!!adjRow} onClose={() => setAdjRow(null)} title={`Adjust ${adjRow?.kode || ''} ke jumlah fisik`} wide>
+        {adjRow && (
+          <div className="p-4 space-y-3">
+            <div className="text-xs text-zinc-300">
+              QTY acuan = <b>sisa stock aktual</b> (bukan stock awal). Setiap ukuran berselisih akan disesuaikan:
+            </div>
+            <div className="rounded-xl border border-white/10 overflow-hidden">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-[10px] uppercase tracking-wide text-zinc-400 bg-white/5 border-b border-white/8">
+                    <th className="px-3 py-2">Ukuran</th>
+                    <th className="px-2 py-2 text-right">Sisa Sistem</th>
+                    <th className="px-2 py-2 text-right">Fisik</th>
+                    <th className="px-2 py-2 text-right">Adjust</th>
+                    <th className="px-2 py-2 text-right">Setelah</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/8">
+                  {adjRow.sizes.filter((s) => s.fisik !== s.real).map((s) => (
+                    <tr key={s.label}>
+                      <td className="px-3 py-2 font-bold text-zinc-100">{s.label}</td>
+                      <td className="px-2 py-2 text-right text-zinc-400 tabular-nums">{s.real}</td>
+                      <td className="px-2 py-2 text-right text-sky-200 font-bold tabular-nums">{s.fisik}</td>
+                      <td className={cx('px-2 py-2 text-right font-bold tabular-nums', s.fisik - s.real > 0 ? 'text-amber-300' : 'text-rose-300')}>
+                        {s.fisik - s.real > 0 ? `+${s.fisik - s.real}` : s.fisik - s.real}
+                      </td>
+                      <td className="px-2 py-2 text-right text-emerald-200 font-bold tabular-nums">{s.fisik}</td>
+                    </tr>
+                  ))}
+                  {adjRow.sizes.filter((s) => s.fisik !== s.real).length === 0 && (
+                    <tr><td colSpan={5} className="px-3 py-3 text-center text-xs text-zinc-400">Semua ukuran sudah cocok.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-zinc-300 block mb-1">Keterangan (wajib — tercatat di riwayat adjust & halaman Stock Real)</label>
+              <textarea
+                value={adjNote}
+                onChange={(e) => setAdjNote(e.target.value.slice(0, 200))}
+                rows={2}
+                className="w-full rounded-xl bg-white/5 border border-white/12 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-rose-400/50 outline-none resize-none"
+                placeholder="mis. Opname 18/12: 1 pcs rusak display, 1 pcs tidak ketemu"
+              />
+            </div>
+            <div className="flex gap-2 pt-1">
+              <Button
+                onClick={() => void submitAdjust()}
+                disabled={adjBusy || !adjNote.trim() || adjRow.sizes.every((s) => s.fisik === s.real)}
+              >
+                {adjBusy ? <Spinner className="w-4 h-4" /> : <Icon name="check" className="w-4 h-4" />} Simpan Adjust
+              </Button>
+              <Button variant="secondary" onClick={() => setAdjRow(null)}>Batal</Button>
+            </div>
+            <div className="text-[11px] text-zinc-400">
+              Stock real langsung berubah sesuai fisik. Angka Masuk (stock awal) di halaman Stock Real TIDAK berubah —
+              selisih muncul sebagai komponen <b>Adjust</b> dalam persamaan sisa = masuk − keluar − terjual + adjust.
+            </div>
+          </div>
+        )}
+      </Modal>
+
       <Modal open={!!histView} onClose={() => setHistView(null)} wide title={`Riwayat ${histView?.result.kind === 'display' ? 'Cek Display' : 'Stock Opname'} — ${histView?.label || ''}`}>
         {histView && (
           <div className="max-h-[70vh] overflow-y-auto scrollbar-thin">

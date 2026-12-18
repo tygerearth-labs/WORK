@@ -237,6 +237,7 @@ export default function StockPage() {
         <div>
           <h1 className="text-lg md:text-xl font-extrabold text-white">Stock Real Pop Up</h1>
           <p className="text-xs text-zinc-400 mt-0.5">Patokan tabel = <b>stock yang pernah masuk</b> (artikel belum pernah masuk tidak ditampilkan). Diurut <b>stock paling rendah duluan</b> (ikut filter Stock Real/Global) — baris kuning = Stock Real sisa ≤ 3 (MENIPIS), merah = habis. Chip ukuran <b>hanya untuk size yang ada di KARTU STOCK BMC</b> (badge = stock real, stok BMC 0 = nonaktif) — <b>klik chip</b> → popover Adjust QTY muncul langsung di chip (hero = <b>patokan request = Sisa Stock BMC − Stock Real</b> — fisik di pop up mengurangi kebutuhan request). Kumpulkan barang lewat chip / <b>+REQ</b>, lalu buka <b>tombol Request di kiri bawah</b> (selalu terlihat) untuk atur &amp; kirim via WhatsApp — tanpa perlu scroll bolak-balik.{lastSync && <span className="ml-1">Diperbarui {lastSync.toLocaleTimeString('id-ID')}.</span>}</p>
+          <p className="text-[11px] text-zinc-500 mt-1">Persamaan stock per artikel+ukuran: <b className="text-zinc-300">Sisa = Masuk (stock awal) − Keluar (SJ) − Terjual + Adjust</b>. Adjust opname/manual tercatat ber-keterangan — angka Masuk tetap acuan scan masuk, tidak ikut berubah.</p>
         </div>
         <div className="flex gap-2">
           <Button variant="secondary" size="sm" onClick={() => load(true)} title="Muat ulang sekarang">
@@ -249,11 +250,12 @@ export default function StockPage() {
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
-        <StatCard label="Masuk (Scan)" value={data ? angka(data.totals.masuk) : '-'} sub="pcs discan masuk" tone="blue" />
+        <StatCard label="Masuk (Scan)" value={data ? angka(data.totals.masuk) : '-'} sub="STOCK AWAL — sisa + keluar + terjual − adjust" tone="blue" />
         <StatCard label="Keluar (SJ)" value={data ? angka(data.totals.keluar) : '-'} sub="pcs keluar / surat jalan" tone="amber" />
         <StatCard label="Terjual (total)" value={data ? angka(data.totals.sold) : '-'} sub="pcs dikurangi dari stock" tone="red" />
+        <StatCard label="Adjust (Selisih)" value={data ? (data.totals.adj > 0 ? `+${angka(data.totals.adj)}` : angka(data.totals.adj)) : '-'} sub="opname / manual — selalu ber-keterangan" tone={data && data.totals.adj !== 0 ? 'amber' : undefined} />
         <StatCard label="Terjual 7 Hari" value={data ? angka(data.sold7Total) : '-'} sub={data ? `analisa ${tanggalWindow(data.window)}` : 'penjualan 7 hari terakhir'} tone="red" />
-        <StatCard label="Sisa Stock Real" value={data ? angka(data.totals.sisa) : '-'} sub="masuk - keluar - terjual" tone="green" />
+        <StatCard label="Sisa Stock Real" value={data ? angka(data.totals.sisa) : '-'} sub="masuk − keluar − terjual + adjust" tone="green" />
         <StatCard label="Perlu Perhatian" value={data ? angka(data.totals.issues) : '-'} sub="sisa minus / real > global" />
       </div>
 
@@ -382,6 +384,11 @@ export default function StockPage() {
                   const masuk = cells.reduce((s, c) => s + c.masuk, 0)
                   const keluar = cells.reduce((s, c) => s + c.keluar, 0)
                   const sold = cells.reduce((s, c) => s + c.sold, 0)
+                  const adj = cells.reduce((s, c) => s + c.adj, 0)
+                  const adjNotes = cells
+                    .filter((c) => c.adj !== 0)
+                    .map((c) => `${c.sizeLabel}: ${c.adj > 0 ? '+' : ''}${c.adj}${c.lastAdjNote ? ` — ${c.lastAdjNote}` : ''}`)
+                    .join('\n')
                   const sisa = cells.reduce((s, c) => s + c.sisa, 0)
                   const sold7 = cells.reduce((s, c) => s + c.sold7, 0)
                   const st = statusOf(sold7, sisa)
@@ -403,7 +410,17 @@ export default function StockPage() {
                           {st.label}
                         </span>
                       </td>
-                      <td className="px-2 py-2 text-right font-semibold">{angka(masuk)}</td>
+                      <td className="px-2 py-2 text-right font-semibold">
+                        {angka(masuk)}
+                        {adj !== 0 && (
+                          <span
+                            className="ml-1.5 inline-block align-middle text-[9px] font-extrabold px-1.5 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/40 text-sky-200"
+                            title={`Adjust (selisih) ${adj > 0 ? '+' : ''}${adj} pcs${adjNotes ? '\n' + adjNotes : ''}`}
+                          >
+                            adj {adj > 0 ? '+' : ''}{adj}
+                          </span>
+                        )}
+                      </td>
                       <td className="px-2 py-2 text-right font-semibold text-amber-300">{keluar > 0 ? angka(keluar) : <span className="text-zinc-300">0</span>}</td>
                       <td className="px-2 py-2 text-right text-zinc-400" title="Total terjual sejak awal (semua waktu)">{angka(sold)}</td>
                       <td

@@ -64,7 +64,7 @@ export async function GET(req: NextRequest) {
   // Filter "pernah masuk" dan sembunyikan PANJANG/REGULAR FIT/CARGO hidup di
   // store.ts — DIPAKAI BERSAMA /api/summary (kartu dashboard) supaya total
   // dashboard & halaman ini tidak pernah beda lagi. Jangan duplikasi filter di sini.
-  let rows: StockRowApi[] = stockViewRows(db).map(({ r, masuk, sold: s, out: o, master }) => {
+  let rows: StockRowApi[] = stockViewRows(db).map(({ r, masuk, sold: s, out: o, adj, note, master }) => {
     const gq = globalQOf(db, r.artikel)
     return {
       artikel: r.artikel,
@@ -76,6 +76,8 @@ export async function GET(req: NextRequest) {
       real: r.qty,
       sold: s,
       sisa: r.qty,
+      adj,
+      lastAdjNote: note,
       updatedAt: r.updatedAt,
       auto: r.auto,
       dept: master?.dept || '',
@@ -114,6 +116,7 @@ export async function GET(req: NextRequest) {
     keluar: rows.reduce((s, r) => s + r.keluar, 0),
     real: rows.reduce((s, r) => s + r.real, 0),
     sold: rows.reduce((s, r) => s + r.sold, 0),
+    adj: rows.reduce((s, r) => s + r.adj, 0),
     sisa: rows.reduce((s, r) => s + r.sisa, 0),
     issues: rows.filter((r) => r.sisa < 0 || (r.globalQ > 0 && r.masuk > r.globalQ)).length,
   }

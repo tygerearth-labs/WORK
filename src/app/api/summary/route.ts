@@ -56,6 +56,7 @@ export async function GET() {
   const vis = stockViewRows(db)
   const stockQty = vis.reduce((s, v) => s + v.r.qty, 0)
   const stockNegative = vis.filter((v) => v.r.qty < 0).length
+  const stockAdjust = vis.reduce((s, v) => s + v.adj, 0)
 
   // kode master per artikel — utk panel Scan Terakhir: "137012712 · XL → 137012712HT · XL"
   const kodeByArtikel = new Map<string, string>()
@@ -80,7 +81,7 @@ export async function GET() {
       filename: db.master.filename,
     },
     sizes: { count: db.sizes.rows.filter((r) => r.active).length, importedAt: db.sizes.importedAt, filename: db.sizes.filename },
-    stock: { rows: vis.length, qty: stockQty, negative: stockNegative },
+    stock: { rows: vis.length, qty: stockQty, negative: stockNegative, adjust: stockAdjust },
     stockOut,
     scan: {
       todayQty: todayScans.reduce((s, e) => s + e.qty, 0),

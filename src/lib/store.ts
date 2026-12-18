@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import zlib from 'zlib'
-import type { DB, HistEntry, MasterItem, SalesGroup, SizeRow, StockRow, ControlSession } from './types'
+import type { DB, HistEntry, MasterItem, SalesGroup, SizeRow, StockAdjustEntry, StockRow, ControlSession } from './types'
 import { buildAgg, salesHash } from './sales-agg'
 import { getSql, neonEnabled, wrapDbError } from './neon'
 
@@ -79,6 +79,7 @@ function normalizeDB(db: DB): DB {
   db.stockReal ??= []
   db.scanLog ??= []
   db.outLog ??= []
+  db.adjustLog ??= []
   db.controlSessions ??= []
   db.histLog ??= []
   db.salesImports ??= []
@@ -498,17 +499,98 @@ export function findStockRow(db: DB, artikel: string, sizeLabel: string): StockR
   return db.stockReal.find((r) => r.artikel === artikel && normLabel(r.sizeLabel) === u)
 }
 
-export function upsertStockRow(db: DB, artikel: string, sizeCode: string, sizeLabel: string, delta: number): StockRow {
+export function upsertStockRow(db: DB, artikel: string, sizeCode: string, sizeLabel: string, delta: number, flow?: FlowOpts): StockRow {
   let row = db.stockReal.find((r) => r.artikel === artikel && normLabel(r.sizeLabel) === normLabel(sizeLabel))
+  const existed = !!row
+  const qtyBefore = row?.qty ?? 0
   if (!row) {
     row = { artikel, sizeCode, sizeLabel, qty: 0, updatedAt: new Date().toISOString() }
     db.stockReal.push(row)
+  }
+  // counter kumulatif MASUK/KELUAR — inisialisasi lazy dari rekonstruksi PRA-EVENT:
+  // masuk = qty_sebelum + terjual + keluar - adjust; keluar = isi map keluar sebelum event.
+  if (flow) {
+    const u = normLabel(row.sizeLabel || sizeLabel)
+    const m = flow.maps
+    if (flow.kind === 'masuk') {
+      if (row.masukTotal == null) {
+        const sold = m ? flowAt(m.sold, artikel, u) : 0
+        const out = m ? flowAt(m.out, artikel, u) : 0
+        const adj = m ? flowAt(m.adj, artikel, u) : 0
+        row.masukTotal = Math.max(0, (existed ? qtyBefore : 0) + sold + out - adj)
+      }
+      row.masukTotal += delta
+    } else if (flow.kind === 'keluar') {
+      if (row.keluarTotal == null) {
+        const out = m ? flowAt(m.out, artikel, u) : 0
+        row.keluarTotal = Math.max(0, (existed ? out : 0))
+      }
+      row.keluarTotal += delta
+    } else if (flow.kind === 'masuk-undo' && row.masukTotal != null) {
+      row.masukTotal = Math.max(0, row.masukTotal - delta)
+    } else if (flow.kind === 'keluar-undo' && row.keluarTotal != null) {
+      row.keluarTotal = Math.max(0, row.keluarTotal - delta)
+    }
   }
   row.qty += delta
   row.updatedAt = new Date().toISOString()
   if (sizeCode) row.sizeCode = sizeCode
   if (!sizeLabel) row.sizeLabel = sizeLabel
   return row
+}
+
+// ============================== ACUAN FLOW MASUK/KELUAR + LEDGER ADJUST ==============================
+// Persamaan stock per artikel+ukuran (dipakai Stock Real & dashboard):
+//   SISA = MASUK (stock awal) - KELUAR (SJ) - TERJUAL (penjualan) + ADJUST (selisih opname/manual)
+// MASUK & KELUAR disimpan sebagai counter kumulatif di baris stockReal (masukTotal /
+// keluarTotal) supaya TIDAK KENA BATAS LOG (outLog 2.000 / scanLog 1.000). Counter
+// di-inisialisasi lazy dari rekonstruksi pra-event saat event pertama terjadi.
+// ADJUST dicatat di adjustLog (SELALU ber-keterangan) — dulu adjust manual diam-diam
+// merusak rekonstruksi masuk (itulah "rancu" yang diperbaiki).
+
+/** Peta koreksi adjust per artikel|UKURAN + keterangan terakhir per kunci. */
+export function adjustMapsOf(db: DB): { map: Map<string, number>; notes: Map<string, string> } {
+  const map = new Map<string, number>()
+  const notes = new Map<string, string>()
+  for (const e of db.adjustLog ?? []) {
+    const key = `${e.artikel}|${normLabel(e.sizeLabel)}`
+    map.set(key, (map.get(key) || 0) + e.delta)
+    notes.set(key, e.note)
+  }
+  return { map, notes }
+}
+
+/**
+ * Cari nilai flow (terjual/keluar/adjust) untuk satu baris — baris bag bisa
+ * tersimpan dgn kode penuh (SPBONDMED12) sementara map penjualan pakai artikel9
+ * (SPBONDMED): coba keduanya.
+ */
+function flowAt(m: Map<string, number>, artikel: string, u: string): number {
+  const v = m.get(`${artikel}|${u}`)
+  if (v !== undefined) return v
+  if (/^SPBOND/.test(artikel)) return m.get(`${artikel.slice(0, 9)}|${u}`) || 0
+  return 0
+}
+
+export interface FlowMaps { sold: Map<string, number>; out: Map<string, number>; adj: Map<string, number> }
+
+/** Peta flow untuk inisialisasi counter — panggil SEKALI per mutate, bukan per baris. */
+export function flowMapsOf(db: DB): FlowMaps {
+  return { sold: soldMapOf(db), out: outMapOf(db), adj: adjustMapsOf(db).map }
+}
+
+/** Opsi pencatatan flow di upsertStockRow — counter kumulatif masuk/keluar + undo-nya. */
+export interface FlowOpts {
+  kind: 'masuk' | 'keluar' | 'masuk-undo' | 'keluar-undo'
+  /** wajib utk kind 'masuk'/'keluar' (inisialisasi lazy) — hasil flowMapsOf(db) */
+  maps?: FlowMaps
+}
+
+/** Catat satu koreksi stock real ke ledger (dipanggil DI DALAM mutate). */
+export function addAdjust(db: DB, e: StockAdjustEntry): void {
+  db.adjustLog ??= []
+  db.adjustLog.push(e)
+  if (db.adjustLog.length > 2000) db.adjustLog = db.adjustLog.slice(-2000)
 }
 
 export interface SoldKey { artikel: string; ukuran: string; qty: number }
@@ -629,9 +711,11 @@ const hideProdukRe = new RegExp(HIDE_PRODUK.join('|'), 'i')
 
 export interface StockViewRow {
   r: StockRow
-  masuk: number // total pernah masuk = qty sekarang + terjual + keluar SJ
+  masuk: number // STOCK AWAL — total pernah masuk (counter/rekonstruksi, bebas pengaruh adjust)
   sold: number // total terjual (import penjualan yang diterapkan)
-  out: number // total keluar SJ/retur
+  out: number // total keluar SJ/retur (counter kumulatif bila ada)
+  adj: number // total koreksi adjust/opname (plus/minus)
+  note?: string // keterangan adjust terakhir
   master?: MasterItem
 }
 
@@ -650,6 +734,7 @@ export interface StockViewRow {
 export function stockViewRows(db: DB): StockViewRow[] {
   const sold = soldMapOf(db)
   const outM = outMapOf(db)
+  const { map: adjM, notes: noteM } = adjustMapsOf(db)
   // Baris bag bisa pakai kode penuh (SPBONDMED12, input Excel/adjust) sementara map
   // penjualan pakai artikel9 (SPBONDMED) — coba keduanya.
   const soldOf = (artikel: string, sizeLabel: string): number => {
@@ -663,7 +748,14 @@ export function stockViewRows(db: DB): StockViewRow[] {
     const master = findMasterByArtikel(db, r.artikel)
     const s = soldOf(r.artikel, r.sizeLabel)
     const o = outM.get(`${r.artikel}|${normLabel(r.sizeLabel)}`) || 0
-    return { r, masuk: r.qty + s + o, sold: s, out: o, master }
+    const adj = flowAt(adjM, r.artikel, normLabel(r.sizeLabel))
+    // MASUK = acuan stock awal: counter kumulatif bila ada; baris lama direkonstruksi
+    // (qty + terjual + keluar - adjust) supaya adjust TIDAK lagi merusak angka masuk.
+    const masuk = r.masukTotal != null ? r.masukTotal : Math.max(0, r.qty + s + o - adj)
+    const keluar = r.keluarTotal != null ? r.keluarTotal : o
+    const note = noteM.get(`${r.artikel}|${normLabel(r.sizeLabel)}`)
+      || (/^SPBOND/.test(r.artikel) ? noteM.get(`${r.artikel.slice(0, 9)}|${normLabel(r.sizeLabel)}`) : undefined)
+    return { r, masuk, sold: s, out: keluar, adj, note, master }
   })
   // (1) patokan: hanya artikel yang PERNAH MASUK — dihitung per ARTIKEL
   const masukPerArtikel = new Map<string, number>()
