@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx'
-import { getDB, normLabel, soldMapOf, outMapOf } from './store'
-import { findMasterByArtikel, globalQOf } from './store'
+import { getDB, stockViewRows } from './store'
+import { globalQOf } from './store'
 import { accumAddDay, accumToReport, newAccum } from './sales-agg'
 import { buildTargetMonth, dayNameOf } from './target'
 import type { TargetDay } from './types'
@@ -10,63 +10,62 @@ function aoa(wb: XLSX.WorkBook, name: string, rows: (string | number)[][]) {
   XLSX.utils.book_append_sheet(wb, ws, name.slice(0, 31))
 }
 
+/** Report stock — DEFINISI TUNGGAL stockViewRows (sama persis dgn halaman Stock Real &
+ *  dashboard): Masuk − Keluar − Terjual + Adjust = Sisa berlaku di sini juga. */
 export function buildStockWorkbook(): Buffer {
   const db = getDB()
-  const sold = soldMapOf(db)
-  const outM = outMapOf(db)
+  const vis = stockViewRows(db)
   const wb = XLSX.utils.book_new()
 
-  const header = ['Kode', 'Artikel', 'Dept', 'Dept Detail', 'Modul', 'HJP', 'Disc', 'Ukuran', 'Kode Size', 'Masuk (Scan)', 'Keluar (Surat Jalan)', 'Terjual', 'Sisa (Stock Real)', 'Stock Global Master', 'Selisih Masuk vs Global']
+  const header = ['Kode', 'Artikel', 'Dept', 'Dept Detail', 'Modul', 'HJP', 'Disc', 'Ukuran', 'Kode Size', 'Masuk (Scan)', 'Keluar (Surat Jalan)', 'Adjust', 'Terjual', 'Sisa (Stock Real)', 'Stock Global Master', 'Selisih Masuk vs Global']
   const rows: (string | number)[][] = [header]
   let totMasuk = 0
   let totKeluar = 0
+  let totAdj = 0
   let totSold = 0
   let totSisa = 0
-  for (const r of [...db.stockReal].sort((a, b) => a.artikel.localeCompare(b.artikel) || a.sizeLabel.localeCompare(b.sizeLabel))) {
-    const master = findMasterByArtikel(db, r.artikel)
+  for (const v of [...vis].sort((a, b) => a.r.artikel.localeCompare(b.r.artikel) || a.r.sizeLabel.localeCompare(b.r.sizeLabel))) {
+    const r = v.r
     const gq = globalQOf(db, r.artikel)
-    const s = sold.get(`${r.artikel}|${normLabel(r.sizeLabel)}`) || 0
-    const o = outM.get(`${r.artikel}|${normLabel(r.sizeLabel)}`) || 0
-    const masuk = r.qty + s + o
-    totMasuk += masuk
-    totKeluar += o
-    totSold += s
+    totMasuk += v.masuk
+    totKeluar += v.out
+    totAdj += v.adj
+    totSold += v.sold
     totSisa += r.qty
     rows.push([
-      master?.kode || r.artikel,
+      v.master?.kode || r.artikel,
       r.artikel,
-      master?.dept || '',
-      master?.deptDetail || '',
-      master?.modul || '',
-      master?.hjp || 0,
-      master?.disc || '',
+      v.master?.dept || '',
+      v.master?.deptDetail || '',
+      v.master?.modul || '',
+      v.master?.hjp || 0,
+      v.master?.disc || '',
       r.sizeLabel,
       r.sizeCode,
-      masuk,
-      o,
-      s,
+      v.masuk,
+      v.out,
+      v.adj,
+      v.sold,
       r.qty,
       gq.q,
-      gq.q > 0 ? masuk - gq.q : '',
+      gq.q > 0 ? v.masuk - gq.q : '',
     ])
   }
-  rows.push(['', '', '', '', '', '', '', 'TOTAL', '', totMasuk, totKeluar, totSold, totSisa, '', ''])
+  rows.push(['', '', '', '', '', '', '', 'TOTAL', '', totMasuk, totKeluar, totAdj, totSold, totSisa, '', ''])
   aoa(wb, 'Stock Real', rows)
 
-  // agregat per dept
-  const deptMap = new Map<string, { qty: number; sisa: number; sold: number }>()
-  for (const r of db.stockReal) {
-    const master = findMasterByArtikel(db, r.artikel)
-    const dept = master?.dept || 'TANPA DEPT'
-    const s = sold.get(`${r.artikel}|${normLabel(r.sizeLabel)}`) || 0
-    const cur = deptMap.get(dept) || { qty: 0, sisa: 0, sold: 0 }
-    cur.qty += r.qty + s
-    cur.sold += s
-    cur.sisa += r.qty
+  // agregat per dept — dari definisi tunggal yang sama
+  const deptMap = new Map<string, { masuk: number; sisa: number; sold: number }>()
+  for (const v of vis) {
+    const dept = v.master?.dept || 'TANPA DEPT'
+    const cur = deptMap.get(dept) || { masuk: 0, sisa: 0, sold: 0 }
+    cur.masuk += v.masuk
+    cur.sold += v.sold
+    cur.sisa += v.r.qty
     deptMap.set(dept, cur)
   }
   const deptRows: (string | number)[][] = [['Dept', 'Masuk (Scan)', 'Terjual', 'Sisa']]
-  for (const [k, v] of deptMap) deptRows.push([k, v.qty, v.sold, v.sisa])
+  for (const [k, v] of deptMap) deptRows.push([k, v.masuk, v.sold, v.sisa])
   aoa(wb, 'Per Dept', deptRows)
 
   return XLSX.write(wb, { bookType: 'xlsx', type: 'buffer' }) as Buffer

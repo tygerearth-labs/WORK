@@ -94,10 +94,34 @@ export async function GET(req: NextRequest) {
     sisa: vis.reduce((s, v) => s + v.r.qty, 0),
   }
 
+  // TIMELINE 14 hari terakhir yang ada pergerakan — pemilik langsung lihat hari mana
+  // ada barang masuk/keluar/terjual, klik barisnya untuk membuka tanggal itu.
+  const byDay = new Map<string, { masuk: number; keluar: number; jual: number }>()
+  const bump = (d: string, k: 'masuk' | 'keluar' | 'jual', v: number) => {
+    if (!d) return
+    const cur = byDay.get(d) || { masuk: 0, keluar: 0, jual: 0 }
+    cur[k] += v
+    byDay.set(d, cur)
+  }
+  for (const h of hist) {
+    if (h.type === 'MASUK' && h.status === 'DITERIMA') bump(h.receivedDate || h.date, 'masuk', h.qty)
+    else if (h.type === 'KELUAR') bump(h.date, 'keluar', h.qty)
+  }
+  for (const imp of db.salesImports) {
+    if (imp.status !== 'applied') continue
+    for (const g of imp.groups) bump(imp.periodFrom, 'jual', g.qty)
+  }
+  const recent = [...byDay.entries()]
+    .filter(([, v]) => v.masuk !== 0 || v.keluar !== 0 || v.jual !== 0)
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .slice(0, 14)
+    .map(([d, v]) => ({ date: d, masuk: v.masuk, keluar: v.keluar, jual: v.jual, net: v.masuk - v.keluar - v.jual }))
+
   const res: HistoryResponse = {
     date,
     perArtikel,
     pending,
+    recent,
     summary: { masukQty, keluarQty, jualQty, netQty: masukQty - keluarQty - jualQty },
     patokan,
   }

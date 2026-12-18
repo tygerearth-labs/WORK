@@ -199,7 +199,7 @@ export default function ReportPage() {
 
               <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3">
                 <StatCard label="Artikel Discan" value={angka(stock.kpi.scannedArtikel)} />
-                <StatCard label="Stock Global (Q)" value={angka(stock.kpi.globalQ)} />
+                <StatCard label="Stock Global (Master)" value={angka(stock.kpi.globalQ)} />
                 <StatCard label="Masuk (Scan)" value={angka(stock.kpi.masuk)} tone="blue" />
                 <StatCard label="Keluar (SJ)" value={angka(stock.kpi.keluar)} tone="amber" />
                 <StatCard label="Terjual" value={angka(stock.kpi.sold)} tone="red" />

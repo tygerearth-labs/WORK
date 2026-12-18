@@ -872,6 +872,15 @@ export interface HistArtikelSummary {
 }
 
 /** GET /api/history?date=&q= — ringkasan per artikel + yang menunggu konfirmasi */
+/** Satu baris riwayat harian (timeline 14 hari terakhir di halaman History) */
+export interface HistDayRow {
+  date: string
+  masuk: number
+  keluar: number
+  jual: number
+  net: number
+}
+
 export interface HistoryResponse {
   date: string
   perArtikel: HistArtikelSummary[] // urut artikel asc
@@ -883,6 +892,8 @@ export interface HistoryResponse {
     jualQty: number // Σ penjualan hari itu
     netQty: number // masuk − keluar − penjualan
   }
+  /** timeline 14 hari terakhir yang ada pergerakan (terbaru dulu) */
+  recent: HistDayRow[]
   /** PATOKAN stock real sejak awal (definisi tunggal stockViewRows) — supaya
    *  ringkasan per tanggal selalu bisa direkonsiliasi dgn halaman Stock Real:
    *  masuk − keluar − terjual = sisa */
@@ -892,6 +903,26 @@ export interface HistoryResponse {
     terjual: number
     sisa: number
   }
+}
+
+/** POST /api/restore — hasil pemulihan DB dari file backup */
+export interface RestoreResponse {
+  ok: boolean
+  /** exportedAt dari file backup (bila ada) */
+  exportedAt?: string
+  /** jumlah key data yang ditimpa dari file */
+  appliedKeys: number
+  counts: {
+    master: number
+    sizes: number
+    bmc: number
+    stockReal: number
+    scanLog: number
+    histLog: number
+    salesImports: number
+  }
+  /** patokan stock real setelah restore — untuk verifikasi di layar */
+  patokan: { masuk: number; keluar: number; terjual: number; sisa: number }
 }
 
 /** ================= ANALISA STOCK (laris / tidak laku — retensi penjualan 7 hari) ================= */

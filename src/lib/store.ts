@@ -653,6 +653,28 @@ export function totalMasukOf(db: DB): number {
   }, 0)
 }
 
+/**
+ * Pulihkan DB dari file backup (hasil /api/export?type=dbjson). HANYA key yang ada
+ * di file yang ditimpa — backup lama yang tidak menyertakan histLog/bmc/adjustLog/
+ * controlSessions tidak menghapus data yang sudah ada di server. Setelah penimpaan,
+ * normalizeDB + migrasi (termasuk rebuild histLog dari scanLog) dijalankan supaya
+ * data langsung konsisten dengan definisi halaman-halaman. Mengembalikan jumlah key
+ * yang ditimpa (0 = file tidak dikenali).
+ */
+export function applyBackupPayload(db: DB, payload: Record<string, unknown>): number {
+  const keys = ['master', 'sizes', 'bmc', 'stockReal', 'scanLog', 'outLog', 'controlSessions', 'histLog', 'adjustLog', 'salesImports', 'daily', 'target'] as const
+  let applied = 0
+  for (const k of keys) {
+    if (payload[k] === undefined || payload[k] === null) continue
+    ;(db as unknown as Record<string, unknown>)[k] = payload[k]
+    applied++
+  }
+  if (applied === 0) return 0
+  normalizeDB(db)
+  migrateSalesImports(db)
+  return applied
+}
+
 export interface SoldKey { artikel: string; ukuran: string; qty: number }
 
 /**

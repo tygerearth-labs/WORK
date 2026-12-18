@@ -1,17 +1,20 @@
 import { NextResponse } from 'next/server'
-import { ensureDB, normLabel, soldMapOf, outMapOf, findMasterByArtikel, globalQOf } from '@/lib/store'
+import { ensureDB, stockViewRows, globalQOf } from '@/lib/store'
 import type { StockReport, StockReportArtikel } from '@/lib/types'
 
 export const dynamic = 'force-dynamic'
 
 export async function GET() {
   const db = await ensureDB()
-  const sold = soldMapOf(db)
-  const outM = outMapOf(db)
+  // DEFINISI TUNGGAL stockViewRows — sama persis dgn halaman Stock Real, dashboard,
+  // dan report-stock-popup.xlsx: masuk memakai counter/rekonstruksi yang sama
+  // (masukTotal / qty + terjual + keluar − adjust), SEMUA baris tanpa penyembunyian.
+  const vis = stockViewRows(db)
 
   const byArtikel = new Map<string, StockReportArtikel>()
-  for (const r of db.stockReal) {
-    const master = findMasterByArtikel(db, r.artikel)
+  for (const v of vis) {
+    const r = v.r
+    const master = v.master
     const gq = globalQOf(db, r.artikel)
     let art = byArtikel.get(r.artikel)
     if (!art) {
@@ -32,14 +35,12 @@ export async function GET() {
       }
       byArtikel.set(r.artikel, art)
     }
-    const s = sold.get(`${r.artikel}|${normLabel(r.sizeLabel)}`) || 0
-    const o = outM.get(`${r.artikel}|${normLabel(r.sizeLabel)}`) || 0
-    art.masuk += r.qty + s + o
-    art.keluar += o
+    art.masuk += v.masuk
+    art.keluar += v.out
     art.real += r.qty
-    art.sold += s
+    art.sold += v.sold
     art.sisa += r.qty
-    art.sizes.push({ label: r.sizeLabel, masuk: r.qty + s + o, keluar: o, sold: s, sisa: r.qty })
+    art.sizes.push({ label: r.sizeLabel, masuk: v.masuk, keluar: v.out, sold: v.sold, sisa: r.qty })
   }
 
   const artikels = [...byArtikel.values()].sort((a, b) => a.artikel.localeCompare(b.artikel))

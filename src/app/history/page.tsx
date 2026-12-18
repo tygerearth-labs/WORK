@@ -105,7 +105,7 @@ export default function HistoryPage() {
         <div>
           <h1 className="text-lg md:text-xl font-extrabold text-white">History Stock</h1>
           <p className="text-xs text-zinc-400 mt-0.5">
-            Ringkasan per artikel: <b className="text-emerald-300">Masuk Real</b> · <b className="text-amber-300">Keluar</b> (SJ/retur, bukan penjualan) · <b className="text-rose-300">Penjualan</b>
+            Riwayat pergerakan barang: apa yang <b className="text-emerald-300">masuk</b>, <b className="text-amber-300">keluar</b> (surat jalan/retur — bukan penjualan), dan <b className="text-rose-300">terjual</b> — per hari &amp; per artikel.
           </p>
         </div>
         <div className="flex gap-2 shrink-0">
@@ -133,43 +133,88 @@ export default function HistoryPage() {
       {/* total hari itu */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Card className="p-4">
-          <div className="text-[10px] uppercase font-bold text-zinc-400">Masuk Real</div>
+          <div className="text-[10px] uppercase font-bold text-zinc-400">Barang Masuk</div>
           <div className="text-xl font-extrabold text-emerald-300 mt-1">{s ? `${angka(s.masukQty)} pcs` : '-'}</div>
+          <div className="text-[10px] text-zinc-500 mt-0.5">pada tanggal terpilih</div>
         </Card>
         <Card className="p-4">
-          <div className="text-[10px] uppercase font-bold text-zinc-400">Keluar (SJ/Retur)</div>
+          <div className="text-[10px] uppercase font-bold text-zinc-400">Barang Keluar (SJ &amp; Retur)</div>
           <div className="text-xl font-extrabold text-amber-300 mt-1">{s ? `${angka(s.keluarQty)} pcs` : '-'}</div>
+          <div className="text-[10px] text-zinc-500 mt-0.5">bukan penjualan</div>
         </Card>
         <Card className="p-4">
-          <div className="text-[10px] uppercase font-bold text-zinc-400">Penjualan</div>
+          <div className="text-[10px] uppercase font-bold text-zinc-400">Terjual</div>
           <div className="text-xl font-extrabold text-rose-300 mt-1">{s ? `${angka(s.jualQty)} pcs` : '-'}</div>
+          <div className="text-[10px] text-zinc-500 mt-0.5">dari import Excel penjualan</div>
         </Card>
         <Card className="p-4">
-          <div className="text-[10px] uppercase font-bold text-zinc-400">Net Stock</div>
+          <div className="text-[10px] uppercase font-bold text-zinc-400">Perubahan Stock</div>
           <div className={cx('text-xl font-extrabold mt-1', netCls)}>{s ? `${s.netQty >= 0 ? '+' : '−'}${angka(Math.abs(s.netQty))} pcs` : '-'}</div>
+          <div className="text-[10px] text-zinc-500 mt-0.5">masuk − keluar − terjual</div>
         </Card>
       </div>
 
-      {/* PATOKAN stock real sejak awal — acuan rekonsiliasi dgn halaman Stock Real */}
+      {/* PATOKAN stock real sejak awal — angka total yang sama dengan halaman Stock Real */}
       {p && (
         <Card className="p-4">
-          <div className="text-[10px] uppercase font-bold text-zinc-400 mb-2">Patokan Stock Real (sejak awal — sama dgn halaman Stock Real)</div>
+          <div className="text-[10px] uppercase font-bold text-zinc-400 mb-2">Total Sejak Awal — patokan (angka yang sama dengan halaman Stock Real)</div>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm font-semibold">
-            <div><span className="text-zinc-400">Masuk (scan/upload):</span> <span className="text-emerald-300 font-extrabold">{angka(p.masuk)} pcs</span></div>
-            <div><span className="text-zinc-400">Keluar (SJ):</span> <span className="text-amber-300 font-extrabold">{angka(p.keluar)} pcs</span></div>
-            <div><span className="text-zinc-400">Terjual:</span> <span className="text-rose-300 font-extrabold">{angka(p.terjual)} pcs</span></div>
-            <div><span className="text-zinc-400">Sisa:</span> <span className="text-sky-300 font-extrabold">{angka(p.sisa)} pcs</span></div>
+            <div><span className="text-zinc-400">Total Masuk:</span> <span className="text-emerald-300 font-extrabold">{angka(p.masuk)} pcs</span></div>
+            <div><span className="text-zinc-400">Total Keluar:</span> <span className="text-amber-300 font-extrabold">{angka(p.keluar)} pcs</span></div>
+            <div><span className="text-zinc-400">Total Terjual:</span> <span className="text-rose-300 font-extrabold">{angka(p.terjual)} pcs</span></div>
+            <div><span className="text-zinc-400">Sisa Sekarang:</span> <span className="text-sky-300 font-extrabold">{angka(p.sisa)} pcs</span></div>
           </div>
           <p className="text-[11px] text-zinc-500 mt-2">
-            Persamaan: <b>Masuk − Keluar − Terjual = Sisa</b> ({angka(p.masuk)} − {angka(p.keluar)} − {angka(p.terjual)} = {angka(p.sisa)}). Kartu di bawah = pergerakan PADA TANGGAL terpilih saja.
+            Selalu cocok: <b>Total Masuk − Total Keluar − Total Terjual = Sisa Sekarang</b> ({angka(p.masuk)} − {angka(p.keluar)} − {angka(p.terjual)} = {angka(p.sisa)}).
+            Kartu &amp; tabel di bawah hanya pergerakan PADA TANGGAL TERPILIH — bukan total.
           </p>
+        </Card>
+      )}
+
+      {/* timeline 14 hari terakhir — klik baris untuk membuka tanggal itu */}
+      {data && data.recent.length > 0 && (
+        <Card>
+          <CardHeader title="Riwayat 14 Hari Terakhir" desc="klik baris untuk melihat rincian tanggal itu" />
+          <div className="overflow-x-auto scrollbar-thin">
+            <table className="w-full text-sm min-w-[560px]">
+              <thead>
+                <tr className="text-left text-[11px] uppercase tracking-wide text-zinc-400 border-b border-white/8">
+                  <th className="px-4 py-2 font-semibold">Tanggal</th>
+                  <th className="px-2 py-2 font-semibold text-right">Masuk</th>
+                  <th className="px-2 py-2 font-semibold text-right">Keluar</th>
+                  <th className="px-2 py-2 font-semibold text-right">Terjual</th>
+                  <th className="px-2 py-2 font-semibold text-right">Perubahan</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/8">
+                {data.recent.map((d) => (
+                  <tr
+                    key={d.date}
+                    onClick={() => setDate(d.date)}
+                    className={cx('cursor-pointer transition-colors hover:bg-white/8', d.date === date && 'bg-rose-500/10')}
+                  >
+                    <td className="px-4 py-2 font-semibold text-zinc-100 whitespace-nowrap">
+                      {tanggalID(d.date)}
+                      {d.date === date && <span className="ml-2 text-[10px] font-bold text-rose-300">← sedang dilihat</span>}
+                    </td>
+                    <td className={cx('px-2 py-2 text-right font-bold tabular-nums', d.masuk > 0 ? 'text-emerald-300' : 'text-zinc-600')}>{d.masuk > 0 ? `+${angka(d.masuk)}` : '0'}</td>
+                    <td className={cx('px-2 py-2 text-right font-bold tabular-nums', d.keluar > 0 ? 'text-amber-300' : 'text-zinc-600')}>{d.keluar > 0 ? `−${angka(d.keluar)}` : '0'}</td>
+                    <td className={cx('px-2 py-2 text-right font-bold tabular-nums', d.jual > 0 ? 'text-rose-300' : 'text-zinc-600')}>{d.jual > 0 ? `−${angka(d.jual)}` : '0'}</td>
+                    <td className={cx('px-2 py-2 text-right font-extrabold tabular-nums', d.net > 0 ? 'text-emerald-300' : d.net < 0 ? 'text-rose-300' : 'text-zinc-600')}>
+                      {d.net > 0 ? `+${angka(d.net)}` : d.net < 0 ? `−${angka(-d.net)}` : '0'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </Card>
       )}
 
       {/* menunggu diterima — ringkas, hanya kalau ada */}
       {pending.length > 0 && (
         <Card>
-          <CardHeader title={`Menunggu Diterima (${pending.length})`} desc="Masih DIKIRIM — klik Tandai Diterima saat barang tiba / tujuan konfirmasi." />
+          <CardHeader title={`Menunggu Diterima (${pending.length})`} desc="masih dalam perjalanan — klik Diterima saat barang tiba" />
           <div className="overflow-x-auto scrollbar-thin">
             <table className="w-full text-sm min-w-[560px]">
               <thead>
@@ -215,8 +260,8 @@ export default function HistoryPage() {
       {/* tabel ringkasan per artikel */}
       <Card>
         <CardHeader
-          title={`Ringkasan Per Artikel — ${tanggalID(date)}`}
-          desc="Masuk real = discan / upload / shipment diterima · Keluar = SJ/retur · Penjualan = import Excel — Net = masuk − keluar − penjualan"
+          title={`Rincian Per Artikel — ${tanggalID(date)}`}
+          desc="pergerakan pada tanggal ini saja · Perubahan = masuk − keluar − terjual"
         />
         {loading ? (
           <LogoLoader label="Memuat history…" />
@@ -233,8 +278,8 @@ export default function HistoryPage() {
                   <th className="px-4 py-2 font-semibold">Artikel</th>
                   <th className="px-2 py-2 font-semibold text-right">Masuk</th>
                   <th className="px-2 py-2 font-semibold text-right">Keluar</th>
-                  <th className="px-2 py-2 font-semibold text-right">Penjualan</th>
-                  <th className="px-2 py-2 font-semibold text-right">Net</th>
+                  <th className="px-2 py-2 font-semibold text-right">Terjual</th>
+                  <th className="px-2 py-2 font-semibold text-right">Perubahan</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/8">
@@ -268,14 +313,13 @@ export default function HistoryPage() {
           </div>
         )}
       </Card>
-
       {/* modal form shipment */}
-      <Modal open={formOpen} onClose={() => { setFormOpen(false); setSizePick(null) }} title="Catat Barang Dikirim (Shipment dari Prinsipal)">
+      <Modal open={formOpen} onClose={() => { setFormOpen(false); setSizePick(null) }} title="Catat Barang Dikirim dari Prinsipal">
         <div className="p-4 space-y-3">
           <p className="text-xs text-zinc-400 leading-5">
-            Barang yang <b>baru dikirim dari prinsipal/DC</b> dicatat dulu di sini dengan status <b>DIKIRIM</b> (belum masuk stock real,
-            tampil di seksi <b>Menunggu Diterima</b>). Saat barang tiba di toko, klik <b>Tandai Diterima</b> — baru saat itu barang
-            <b> masuk ke Stock Real Pop Up</b> dan dihitung di kolom <b>Masuk</b> ringkasan.
+            Catat barang yang <b>baru dikirim dari prinsipal/DC</b> supaya kelihatan di daftar <b>Menunggu Diterima</b>.
+            Barang belum dihitung di Stock Real. Saat barang tiba di toko, klik <b>Diterima</b> — barulah barang
+            masuk ke <b>Stock Real Pop Up</b> dan tercatat sebagai barang masuk pada tanggal itu.
           </p>
           {!sizePick ? (
             <>

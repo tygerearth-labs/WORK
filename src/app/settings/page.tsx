@@ -1,12 +1,12 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, jam, tanggalID, Badge, Button, Card, CardHeader, Icon, Input, Modal, useToast } from '@/components/ui'
+import { api, angka, jam, tanggalID, Badge, Button, Card, CardHeader, Icon, Input, Modal, useToast } from '@/components/ui'
 import LogoLoader from '@/components/logo-loader'
 import { usePwa } from '@/components/pwa'
 import { getDeviceId, getDeviceName, getDeviceShortId, setDeviceName } from '@/lib/offline/device'
 import { clearOffline, exportOffline, importOffline, offlineStats, type OfflineStats } from '@/lib/offline/repo'
-import type { SizeRow } from '@/lib/types'
+import type { RestoreResponse, SizeRow } from '@/lib/types'
 
 export default function SettingsPage() {
   const [rows, setRows] = useState<SizeRow[]>([])
@@ -18,12 +18,18 @@ export default function SettingsPage() {
   const [resetText, setResetText] = useState('')
   const sizeFileRef = useRef<HTMLInputElement>(null)
   const offlineFileRef = useRef<HTMLInputElement>(null)
+  /** restore dari backup: file terpilih + teks konfirmasi */
+  const restoreFileRef = useRef<HTMLInputElement>(null)
+  const [restoreFile, setRestoreFile] = useState<File | null>(null)
+  const [restoreText, setRestoreText] = useState('')
+  const [restoreBusy, setRestoreBusy] = useState(false)
   const { toast } = useToast()
   const { canInstall, installed, promptInstall } = usePwa()
 
-  // ---------- Perangkat & Data Offline (Fase 1) ----------
+  // ---------- Perangkat & Data Offline ----------
   const [devId, setDevId] = useState('')
   const [devName, setDevName] = useState('')
+  const [devShortId, setDevShortId] = useState('')
   const [devStats, setDevStats] = useState<OfflineStats | null>(null)
 
   const refreshOffline = useCallback(() => {
@@ -33,6 +39,7 @@ export default function SettingsPage() {
   useEffect(() => {
     setDevId(getDeviceId())
     setDevName(getDeviceName())
+    setDevShortId(getDeviceShortId())
     refreshOffline()
   }, [refreshOffline])
 
@@ -143,6 +150,28 @@ export default function SettingsPage() {
     }
   }
 
+  const doRestore = async () => {
+    if (!restoreFile) return
+    setRestoreBusy(true)
+    try {
+      const fd = new FormData()
+      fd.append('file', restoreFile)
+      fd.append('confirm', restoreText)
+      const r = await api<RestoreResponse>('/api/restore', { method: 'POST', body: fd })
+      toast(
+        `Restore sukses — master ${angka(r.counts.master)} · stock real ${angka(r.counts.stockReal)} baris · sisa ${angka(r.patokan.sisa)} pcs (masuk ${angka(r.patokan.masuk)} · keluar ${angka(r.patokan.keluar)} · terjual ${angka(r.patokan.terjual)}). Halaman dimuat ulang…`,
+        'ok',
+      )
+      setRestoreFile(null)
+      setRestoreText('')
+      setTimeout(() => window.location.reload(), 1200)
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), 'err')
+    } finally {
+      setRestoreBusy(false)
+    }
+  }
+
   return (
     <div className="space-y-4">
       <div>
@@ -182,7 +211,7 @@ export default function SettingsPage() {
 
       {/* Perangkat & Data Offline (Fase 1) */}
       <Card>
-        <CardHeader title="Perangkat & Data Offline" desc="Fase 1 — salinan baca offline di perangkat ini (IndexedDB)" />
+        <CardHeader title="Perangkat & Data Offline" desc="salinan baca offline di perangkat ini — saat internet putus, halaman tetap terbuka" />
         <div className="p-4 space-y-3">
           <div className="glass-tile rounded-xl p-3 text-xs space-y-2">
             <div className="flex items-center justify-between gap-3">
@@ -191,7 +220,7 @@ export default function SettingsPage() {
                 <Input
                   value={devName}
                   onChange={(e) => setDevName(e.target.value)}
-                  placeholder={`otomatis: Perangkat-${getDeviceShortId() || '????'}`}
+                  placeholder={`otomatis: Perangkat-${devShortId || '????'}`}
                   className="w-44"
                 />
                 <Button size="sm" variant="secondary" onClick={saveDevName}>Simpan</Button>
@@ -210,19 +239,19 @@ export default function SettingsPage() {
             </div>
             <div className="flex items-center justify-between gap-3">
               <span className="text-zinc-400">Salinan data</span>
-              <span className="text-zinc-100">{devStats ? `${devStats.entries} endpoint` : '—'}</span>
+              <span className="text-zinc-100">{devStats ? `${devStats.entries} halaman tersalin` : '—'}</span>
             </div>
             <div className="flex items-center justify-between gap-3">
               <span className="text-zinc-400">Salinan terbaru</span>
               <span className="text-zinc-100">{devStats?.newest ? `${tanggalID(devStats.newest)} ${jam(devStats.newest)} WIB` : '—'}</span>
             </div>
             <div className="flex items-center justify-between gap-3">
-              <span className="text-zinc-400">Pemakaian storage</span>
+              <span className="text-zinc-400">Pemakaian penyimpanan</span>
               <span className="text-zinc-100">{devStats ? `${byteStr(devStats.usage)} dari ±${byteStr(devStats.quota)}` : '—'}</span>
             </div>
             <div className="flex items-center justify-between gap-3">
               <span className="text-zinc-400">Proteksi hapus otomatis</span>
-              <Badge tone={devStats?.persisted ? 'green' : 'zinc'}>{devStats?.persisted ? 'aktif' : 'izin diminta'}</Badge>
+              <Badge tone={devStats?.persisted ? 'green' : 'zinc'}>{devStats?.persisted ? 'aktif' : 'belum aktif'}</Badge>
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -247,8 +276,8 @@ export default function SettingsPage() {
           />
           <div className="text-[11px] text-zinc-400">
             Saat online, setiap halaman yang dibuka otomatis menyalin datanya ke perangkat — saat internet putus halaman tetap terbaca dari salinan ini.
-            Menulis data (scan, posting, dsb.) tetap butuh internet; antrean otomatis offline menyusul di Fase 2.
-            ID perangkat dipakai nanti untuk alokasi stok per perangkat. File export berisi salinan data (tanpa identitas perangkat tujuan saat dipulihkan — ID perangkat ini tidak ditimpa).
+            Menulis data (scan, posting, dsb.) tetap butuh internet.
+            File salinan berisi data saja — memulihkannya tidak mengubah nama &amp; ID perangkat ini.
           </div>
         </div>
       </Card>
@@ -332,20 +361,38 @@ export default function SettingsPage() {
         </div>
       </Card>
 
-      {/* Backup */}
+      {/* Backup & Restore */}
       <Card>
-        <CardHeader title="Backup Data" desc="unduh salinan seluruh data aplikasi (JSON)" />
-        <div className="p-4 flex flex-wrap items-center gap-3">
-          <a
-            href="/api/export?type=dbjson"
-            className="inline-flex items-center gap-2 rounded-xl glass-tile text-zinc-100 text-sm font-bold px-4 py-2.5 hover:bg-white/12 border border-white/12 transition-colors"
-          >
-            <Icon name="download" className="w-4 h-4" /> Download Backup (JSON)
-          </a>
-          <div className="text-xs text-zinc-400">
-            Berisi master stock, stock real, log scan, import penjualan, dan data daily.
-            Simpan rutin — file ini bisa dipulihkan ke Neon dengan <b>npm run migrate</b>.
+        <CardHeader title="Backup & Restore Data" desc="unduh salinan seluruh data aplikasi (file .json) & pulihkan dari salinan" />
+        <div className="p-4 space-y-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <a
+              href="/api/export?type=dbjson"
+              className="inline-flex items-center gap-2 rounded-xl glass-tile text-zinc-100 text-sm font-bold px-4 py-2.5 hover:bg-white/12 border border-white/12 transition-colors"
+            >
+              <Icon name="download" className="w-4 h-4" /> Download Backup
+            </a>
+            <Button variant="secondary" onClick={() => restoreFileRef.current?.click()}>
+              <Icon name="upload" className="w-4 h-4" /> Restore dari Backup
+            </Button>
           </div>
+          <div className="text-xs text-zinc-400">
+            Backup berisi <b>semua</b> data: master stock, master size, stock BMC, stock real, log scan, log keluar,
+            history stock, ledger adjust, sesi controlling, import penjualan, data daily &amp; target.
+            File ini bisa dipulihkan kapan saja lewat tombol <b>Restore dari Backup</b> di atas (atau saat setup perangkat baru).
+          </div>
+          <input
+            ref={restoreFileRef}
+            type="file"
+            accept=".json,application/json"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0] || null
+              setRestoreFile(f)
+              setRestoreText('')
+              if (restoreFileRef.current) restoreFileRef.current.value = ''
+            }}
+          />
         </div>
       </Card>
 
@@ -383,6 +430,31 @@ export default function SettingsPage() {
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* Modal restore confirm */}
+      <Modal open={!!restoreFile} onClose={() => { setRestoreFile(null); setRestoreText('') }} title="Konfirmasi Restore dari Backup">
+        <div className="p-4 space-y-3 text-sm">
+          <div className="text-zinc-200">
+            Pulihkan seluruh data dari file <b className="break-all">{restoreFile?.name}</b>
+            {restoreFile ? ` (${(restoreFile.size / 1048576).toFixed(2)} MB)` : ''}?
+          </div>
+          <div className="rounded-xl bg-amber-500/10 border border-amber-400/30 p-3 text-xs text-amber-200">
+            Data di server yang bersangkutan <b>akan ditimpa</b> oleh isi file backup. Key yang tidak ada di file
+            (mis. backup lama tanpa history) <b>tidak dihapus</b>. Tindakan ini menyentuh semua data — pastikan
+            sudah punya backup terbaru (tombol Download Backup di atas).
+          </div>
+          <div>
+            Ketik <b>RESTORE</b> untuk melanjutkan.
+            <Input value={restoreText} onChange={(e) => setRestoreText(e.target.value)} placeholder="RESTORE" className="font-mono mt-2" />
+          </div>
+          <div className="flex gap-2">
+            <Button variant="danger" disabled={restoreText !== 'RESTORE' || !restoreFile || restoreBusy} onClick={() => void doRestore()}>
+              {restoreBusy ? 'Memulihkan…' : 'Restore Sekarang'}
+            </Button>
+            <Button variant="secondary" onClick={() => { setRestoreFile(null); setRestoreText('') }}>Batal</Button>
+          </div>
+        </div>
       </Modal>
 
       {/* Modal reset confirm */}
