@@ -1,19 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { ensureDB, normLabel, soldMapOf, outMapOf, findMasterByArtikel, globalQOf, todayBangkok, dayBangkok } from '@/lib/store'
+import { ensureDB, normLabel, stockViewRows, globalQOf, todayBangkok, dayBangkok } from '@/lib/store'
 import type { StockRowApi, StockBrandRow } from '@/lib/types'
 
 export const dynamic = 'force-dynamic'
 
 /** Window analisa penjualan halaman Stock Real — 7 hari terakhir (Asia/Bangkok) */
 const ANALISA_DAYS = 7
-
-/**
- * Jenis produk yang DISEMBUNYIKAN dari halaman Stock Real (tabel Analisa Penjualan 7 Hari,
- * tabel Analisa per Brand & StatCards ikut konsisten) — dicocokkan substring case-insensitive
- * ke nama produk Master Stock (deptDetail), contoh: "PANJANG/REGULAR FIT/Denim Pants".
- */
-const HIDE_PRODUK = ['PANJANG', 'REGULAR FIT', 'CARGO']
-const hideProdukRe = new RegExp(HIDE_PRODUK.join('|'), 'i')
 
 export async function GET(req: NextRequest) {
   const db = await ensureDB()
@@ -25,8 +17,6 @@ export async function GET(req: NextRequest) {
   const sort = sp.get('sort') || '' // '' alfabetis | 'sisa-asc' stock real terendah duluan | 'globalq-asc' stock global terendah duluan
   const page = Math.max(1, Number(sp.get('page')) || 1)
   const pageSize = Math.min(200, Math.max(10, Number(sp.get('pageSize')) || 50))
-  const sold = soldMapOf(db)
-  const outM = outMapOf(db)
 
   // ---------- window 7 hari (Asia/Bangkok) ----------
   const today = todayBangkok()
@@ -46,10 +36,6 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  /**
-   * Lookup penjualan per baris stock. Baris bag bisa pakai kode penuh (SPBONDMED12,
-   * input Excel/adjust) sementara map penjualan pakai artikel9 (SPBONDMED) — coba keduanya.
-   */
   const soldOf = (m: Map<string, number>, artikel: string, sizeLabel: string): number => {
     const u = normLabel(sizeLabel)
     const v = m.get(`${artikel}|${u}`)
@@ -74,14 +60,12 @@ export async function GET(req: NextRequest) {
     bmcBySize.set(key, (bmcBySize.get(key) || 0) + (r.stokAkhir || 0))
   }
 
-  let rows: StockRowApi[] = db.stockReal.map((r) => {
-    const master = findMasterByArtikel(db, r.artikel)
+  // ---------- baris = DEFINISI TUNGGAL stockViewRows (store.ts) ----------
+  // Filter "pernah masuk" dan sembunyikan PANJANG/REGULAR FIT/CARGO hidup di
+  // store.ts — DIPAKAI BERSAMA /api/summary (kartu dashboard) supaya total
+  // dashboard & halaman ini tidak pernah beda lagi. Jangan duplikasi filter di sini.
+  let rows: StockRowApi[] = stockViewRows(db).map(({ r, masuk, sold: s, out: o, master }) => {
     const gq = globalQOf(db, r.artikel)
-    const s = soldOf(sold, r.artikel, r.sizeLabel)
-    const o = outM.get(`${r.artikel}|${normLabel(r.sizeLabel)}`) || 0
-    // qty tersimpan = stock sekarang (sudah berkurang oleh penjualan diterapkan & stock keluar)
-    // masuk = total yang pernah discan masuk
-    const masuk = r.qty + s + o
     return {
       artikel: r.artikel,
       kode: master?.kode || r.artikel,
@@ -108,29 +92,7 @@ export async function GET(req: NextRequest) {
     }
   })
 
-  // ---------- PATOKAN: hanya artikel yang PERNAH MASUK ----------
-  // Total masuk dihitung per ARTIKEL (qty sekarang + terjual + keluar SJ). Artikel yang semua
-  // barisnya masuk = 0 — hanya muncul karena baris selisih import penjualan (terjual tanpa
-  // pernah discan/input masuk ke pop up) — TIDAK ditampilkan di halaman Stock Real.
-  const masukPerArtikel = new Map<string, number>()
-  for (const r of rows) masukPerArtikel.set(r.artikel, (masukPerArtikel.get(r.artikel) || 0) + r.masuk)
-  rows = rows.filter((r) => (masukPerArtikel.get(r.artikel) || 0) > 0)
-
-  // ---------- SEMBUNYIKAN JENIS PRODUK PANJANG / REGULAR FIT / CARGO ----------
-  // Satu artikel bisa punya BANYAK varian master (kode extend per warna) — deptDetail bisa
-  // beda antar varian & findMasterByArtikel hanya memakai varian qty terbesar sbg
-  // representasi baris. Karena itu artikel disembunyikan bila SALAH SATU variannya
-  // mengandung kata tersembunyi — jangan andalkan deptDetail baris saja.
-  const hideArtikel = new Set<string>()
-  for (const i of db.master.items) {
-    if (hideProdukRe.test(i.deptDetail || '')) {
-      hideArtikel.add((i.artikel || '').toUpperCase())
-      hideArtikel.add(i.kode.slice(0, 9).toUpperCase())
-    }
-  }
-  rows = rows.filter((r) => !hideArtikel.has(r.artikel.toUpperCase()) && !hideProdukRe.test(r.deptDetail || ''))
-
-  // daftar dept utk filter — dihitung SETELAH filter pernah-masuk & SEBELUM filter q/dept/status
+  // daftar dept utk filter — dihitung sebelum filter q/dept/status
   // supaya opsi dept tetap stabil saat user sedang mencari/memfilter
   const depts = [...new Set(rows.map((r) => r.dept).filter(Boolean))].sort()
 

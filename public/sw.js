@@ -3,7 +3,6 @@
  *  - Navigasi halaman : network-first, fallback ke cache (offline)
  *  - API (/api/*)     : selalu network (data harus segar), TANPA cache
  *  - Aset statis (ikon, _next/static, manifest): cache-first + backfill
- *  - Push notification: ditampilkan bila server mengirim push (opsional)
  */
 const CACHE = 'popup-cache-v5'
 const CORE = ['/', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png']
@@ -81,36 +80,4 @@ self.addEventListener('fetch', (event) => {
       }),
     )
   }
-})
-
-/* Notifikasi: bila ada push dari server (opsional, siap pakai) */
-self.addEventListener('push', (event) => {
-  let data = { title: 'Warga Ngawi', body: 'Ada pembaruan data baru.' }
-  try {
-    if (event.data) data = { ...data, ...event.data.json() }
-  } catch {
-    if (event.data) data.body = event.data.text()
-  }
-  event.waitUntil(
-    self.registration.showNotification(data.title, {
-      body: data.body,
-      icon: '/icon-192.png',
-      badge: '/icon-192.png',
-      tag: data.tag || 'popup-update',
-      data: { url: data.url || '/' },
-    }),
-  )
-})
-
-self.addEventListener('notificationclick', (event) => {
-  event.notification.close()
-  const url = (event.notification.data && event.notification.data.url) || '/'
-  event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
-      for (const c of list) {
-        if ('focus' in c) return c.focus()
-      }
-      return self.clients.openWindow(url)
-    }),
-  )
 })

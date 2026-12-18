@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { ensureDB, todayBangkok, dayBangkok } from '@/lib/store'
+import { ensureDB, todayBangkok, dayBangkok, stockViewRows } from '@/lib/store'
 
 export const dynamic = 'force-dynamic'
 
@@ -49,8 +49,13 @@ export async function GET() {
     }
   }
 
-  const stockQty = db.stockReal.reduce((s, r) => s + r.qty, 0)
-  const stockNegative = db.stockReal.filter((r) => r.qty < 0).length
+  // ---------- kartu "Stock Real Pop Up" (dashboard) ----------
+  // DEFINISI TUNGGAL dengan halaman Stock Real (stockViewRows di store.ts):
+  // hanya artikel yang pernah masuk & tanpa jenis produk yang disembunyikan
+  // (PANJANG/REGULAR FIT/CARGO) — supaya total dashboard = total StatCards Stock Real.
+  const vis = stockViewRows(db)
+  const stockQty = vis.reduce((s, v) => s + v.r.qty, 0)
+  const stockNegative = vis.filter((v) => v.r.qty < 0).length
 
   // kode master per artikel — utk panel Scan Terakhir: "137012712 · XL → 137012712HT · XL"
   const kodeByArtikel = new Map<string, string>()
@@ -75,7 +80,7 @@ export async function GET() {
       filename: db.master.filename,
     },
     sizes: { count: db.sizes.rows.filter((r) => r.active).length, importedAt: db.sizes.importedAt, filename: db.sizes.filename },
-    stock: { rows: db.stockReal.length, qty: stockQty, negative: stockNegative },
+    stock: { rows: vis.length, qty: stockQty, negative: stockNegative },
     stockOut,
     scan: {
       todayQty: todayScans.reduce((s, e) => s + e.qty, 0),

@@ -20,9 +20,27 @@ import { getSql, neonEnabled, wrapDbError } from './neon'
  *
  * Kontrak untuk API routes:
  *   await ensureDB()  → muat state TERBARU, wajib di awal handler sebelum baca
- *   await mutate(fn)  → muat terbaru + jalankan fn + simpan atomik
+ *   await mutate(fn)  → muat terbaru + jalankan fn + simpan atomik.
+ *       Validasi yang bergantung pada data TERKINI (mis. kecukupan stok) WAJIB
+ *       di dalam fn — bukan di luar — supaya cek diulang saat retry konflik.
+ *       Lemparkan BizError dari dalam fn untuk menolak transaksi.
  *   getDB()           → sinkron, hanya dipakai internal/setelah ensureDB()
  */
+
+/**
+ * Error bisnis (validasi data) yang dilempar DI DALAM mutate(). Diteruskan apa
+ * adanya oleh mutate() sehingga route bisa menjawab 400 dengan kode/pesan yang
+ * benar — walau validasinya berjalan di dalam retry-loop transaksi.
+ */
+export class BizError extends Error {
+  code: string
+  payload: Record<string, unknown>
+  constructor(code: string, message: string, payload: Record<string, unknown> = {}) {
+    super(message)
+    this.code = code
+    this.payload = payload
+  }
+}
 
 const DATA_DIR = path.join(process.cwd(), 'data')
 const DB_FILE = path.join(DATA_DIR, 'db.json')
@@ -296,6 +314,30 @@ function loadNeonDedup(): Promise<{ db: DB; version: number }> {
   return g.__popLoad
 }
 
+/**
+ * Muat state untuk jalur TULIS (mutate()) dengan memanfaatkan cache instance:
+ * bila cache ada dan `SELECT version` menyatakan versi server sama, pakai cache —
+ * doc penuh TIDAK diunduh (hemat transfer + gunzip di jalur transaksi tulis).
+ * Bila versi beda / cache kosong → unduh penuh (dedupe).
+ *
+ * Kebenaran data tetap terjamin bukan oleh cache, melainkan oleh optimistic
+ * locking di saveNeon: bila cache entah bagaimana sudah basi, UPDATE gagal
+ * (versi tidak cocok) dan mutate() memuat ulang doc terbaru lalu mengulang fn.
+ */
+async function loadFresh(): Promise<{ db: DB; version: number }> {
+  if (g.__popdb && g.__popdbVersion != null) {
+    try {
+      const cur = await loadNeonVersion()
+      if (cur === g.__popdbVersion && g.__popdb) {
+        return { db: g.__popdb, version: g.__popdbVersion }
+      }
+    } catch {
+      // cek versi gagal (jaringan dsb.) — jatuh ke jalur muat penuh
+    }
+  }
+  return loadNeonDedup()
+}
+
 /** Simpan dengan optimistic locking: true = sukses, false = konflik (ada penulis lain). */
 async function saveNeon(db: DB, expectedVersion: number): Promise<boolean> {
   const rows = (await sqlClient()`UPDATE app_state
@@ -373,7 +415,10 @@ export async function mutate<T>(fn: (db: DB) => T): Promise<T> {
     let db: DB
     let version: number
     try {
-      const loaded = await loadNeonDedup()
+      // fast path: cache + cek versi mungil; doc penuh hanya diunduh bila versi
+      // berubah / cache kosong. Percobaan ulang setelah konflik otomatis melewati
+      // fast path karena versi cache sudah pasti basi (saveNeon gagal).
+      const loaded = await loadFresh()
       db = loaded.db
       version = loaded.version
     } catch (e) {
@@ -567,6 +612,72 @@ export function outMapOf(db: DB): Map<string, number> {
     m.set(key, (m.get(key) || 0) + e.qty)
   }
   return m
+}
+
+// ============================== TAMPILAN STOCK REAL (sumber tunggal) ==============================
+// Dipakai BERSAMA oleh /api/stock (halaman Stock Real) dan /api/summary (kartu
+// "Stock Real Pop Up" di dashboard) supaya kedua halaman TIDAK PERNAH BEDA lagi.
+
+/**
+ * Jenis produk yang DISEMBUNYIKAN dari halaman Stock Real (tabel Analisa Penjualan
+ * 7 Hari, tabel Analisa per Brand & StatCards) DAN kartu dashboard — dicocokkan
+ * substring case-insensitive ke nama produk Master Stock (deptDetail),
+ * contoh: "PANJANG/REGULAR FIT/Denim Pants".
+ */
+const HIDE_PRODUK = ['PANJANG', 'REGULAR FIT', 'CARGO']
+const hideProdukRe = new RegExp(HIDE_PRODUK.join('|'), 'i')
+
+export interface StockViewRow {
+  r: StockRow
+  masuk: number // total pernah masuk = qty sekarang + terjual + keluar SJ
+  sold: number // total terjual (import penjualan yang diterapkan)
+  out: number // total keluar SJ/retur
+  master?: MasterItem
+}
+
+/**
+ * Baris stock real yang "terlihat" — DEFINISI TUNGGAL dashboard & Stock Real:
+ *   1. Hanya artikel yang PERNAH MASUK (masuk per artikel > 0). Artikel yang semua
+ *      barisnya masuk = 0 hanya muncul karena baris selisih import penjualan
+ *      (terjual tanpa pernah discan/input masuk ke pop up) — tidak dihitung dan
+ *      tidak ditampilkan.
+ *   2. Jenis produk PANJANG / REGULAR FIT / CARGO disembunyikan. Satu artikel bisa
+ *      punya banyak varian master (kode extend per warna) dengan deptDetail berbeda,
+ *      jadi disembunyikan bila SALAH SATU variannya mengandung kata tersembunyi.
+ * Pengecualian tampilan/filter tambahan (q, dept, status, dsb.) diterapkan route
+ * SETELAH fungsi ini — jangan duplikasi dua filter di atas di route mana pun.
+ */
+export function stockViewRows(db: DB): StockViewRow[] {
+  const sold = soldMapOf(db)
+  const outM = outMapOf(db)
+  // Baris bag bisa pakai kode penuh (SPBONDMED12, input Excel/adjust) sementara map
+  // penjualan pakai artikel9 (SPBONDMED) — coba keduanya.
+  const soldOf = (artikel: string, sizeLabel: string): number => {
+    const u = normLabel(sizeLabel)
+    const v = sold.get(`${artikel}|${u}`)
+    if (v !== undefined) return v
+    if (/^SPBOND/.test(artikel)) return sold.get(`${artikel.slice(0, 9)}|${u}`) || 0
+    return 0
+  }
+  const rows: StockViewRow[] = db.stockReal.map((r) => {
+    const master = findMasterByArtikel(db, r.artikel)
+    const s = soldOf(r.artikel, r.sizeLabel)
+    const o = outM.get(`${r.artikel}|${normLabel(r.sizeLabel)}`) || 0
+    return { r, masuk: r.qty + s + o, sold: s, out: o, master }
+  })
+  // (1) patokan: hanya artikel yang PERNAH MASUK — dihitung per ARTIKEL
+  const masukPerArtikel = new Map<string, number>()
+  for (const v of rows) masukPerArtikel.set(v.r.artikel, (masukPerArtikel.get(v.r.artikel) || 0) + v.masuk)
+  const vis = rows.filter((v) => (masukPerArtikel.get(v.r.artikel) || 0) > 0)
+  // (2) sembunyikan jenis produk PANJANG / REGULAR FIT / CARGO
+  const hideArtikel = new Set<string>()
+  for (const i of db.master.items) {
+    if (hideProdukRe.test(i.deptDetail || '')) {
+      hideArtikel.add((i.artikel || '').toUpperCase())
+      hideArtikel.add(i.kode.slice(0, 9).toUpperCase())
+    }
+  }
+  return vis.filter((v) => !hideArtikel.has(v.r.artikel.toUpperCase()) && !hideProdukRe.test(v.master?.deptDetail || ''))
 }
 
 // ============================== HISTORY STOCK (ledger masuk/keluar) ==============================

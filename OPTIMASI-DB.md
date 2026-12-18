@@ -18,7 +18,7 @@ Aplikasi menyimpan **seluruh state dalam SATU baris** tabel `app_state` di Neon
 Pemborosan terbesar yang sudah dihapus sebelumnya: **fitur notifikasi** (polling
 `/api/events` setiap tab fokus + log event yang ikut ditulis tiap mutasi).
 
-## Yang dioptimasi sekarang (3 perubahan)
+## Yang dioptimasi sekarang (5 perubahan)
 
 ### 1. Server — `ensureDB()` hanya mengunduh doc saat data berubah
 `src/lib/store.ts`
@@ -52,6 +52,34 @@ masing-masing mengunduh doc penuh. Berlaku juga untuk `mutate()` yang bertumpuk.
   maksimal **1× per 60 detik**. Tombol refresh manual tidak berubah.
 - Tidak ada lagi polling periodik di aplikasi (pola polling lama sudah hilang bersama
   fitur notifikasi).
+
+### 4. Server — jalur tulis (`mutate()`) tidak lagi mengunduh doc penuh saat cache segar
+`src/lib/store.ts` (`loadFresh()`)
+
+- Dulu: `mutate()` SELALU menjalankan `loadNeonDedup()` — mengunduh doc penuh sebelum
+  setiap penulisan, walau instance barusaja mengecek versi. Alur scan menjadi:
+  baca (cek versi) → baca doc penuh lagi → kompres + tulis penuh.
+- Kini: `mutate()` memakai fast path yang sama dengan `ensureDB()` — bila cache ada dan
+  `SELECT version` menyatakan versi server sama, doc penuh TIDAK diunduh. Alur scan
+  menjadi: cek versi → cek versi → tulis (unduh penuh hanya bila ada penulis lain).
+- Kebenaran tetap dijamin optimistic locking `saveNeon`, bukan oleh cache: bila cache
+  entah bagaimana sudah basi, UPDATE gagal (versi tidak cocok) dan `mutate()` memuat
+  ulang doc terbaru lalu mengulang fn. Retry setelah konflik otomatis melewati fast
+  path karena versi cache pasti basi.
+
+### 5. Server — validasi stok pindah ke DALAM transaksi
+`src/lib/store.ts` (`BizError`) dan `src/app/api/stock-out/route.ts`
+
+- Dulu: kecukupan stok dicek SEBELUM `mutate()` memakai hasil `ensureDB()`. Dua request
+  bersamaan bisa sama-sama membaca stok yang sama dan sama-sama merasa cukup; pada retry
+  optimistic-locking, penulisan diulang TANPA cek ulang → stok bisa minus.
+- Kini: cek stok berada DI DALAM fn `mutate()` — dijalankan ulang setiap kali retry
+  memuat doc terbaru. Penolakan dilempar sebagai `BizError` (kode + payload) yang
+  diteruskan apa adanya sehingga route menjawab 400 dengan pesan yang sama seperti
+  sebelumnya, bukan 500.
+- Pola untuk route baru: validasi yang bergantung data TERKINI wajib di dalam `mutate()`;
+  cek sebelum mutate hanya boleh untuk umpan balik UX instan.
+- (`stock-out/upload` sudah benar sejak awal — validasi per baris ada di dalam mutasi.)
 
 ## Estimasi penghematan (ilustrasi — bukan angka pasti)
 
@@ -108,6 +136,11 @@ kuota nyata sekarang, tanpa mengorbankan kebenaran data, sambil jalan menuju
 arsitektur yang lebih kuat di bawah.
 
 ## Roadmap arsitektur (fondasi → sinkronisasi penuh)
+
+> Keputusan lengkap mesin transaksi baru — tabel rekonstruksi, workflow yang
+> dipertahankan, dan keputusan **device-level stock allocation** (transaksi
+> offline ditolak bila alokasi tidak cukup) — terkunci di
+> **`DESIGN-MESIN-TRANSAKSI.md`**.
 
 | Tahap | Strategi | Tujuan |
 |---|---|---|
