@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { applySalesGroups, ensureDB, mutate, normLabel, pushEvent, isBagKode, findBagStockRow } from '@/lib/store'
+import { applySalesGroups, ensureDB, mutate, normLabel, isBagKode, findBagStockRow } from '@/lib/store'
 import { buildAgg, salesHash } from '@/lib/sales-agg'
 import { parsePenjualan } from '@/lib/parse'
 import type { DB, SalesGroup, SalesImport, SalesImportSummary } from '@/lib/types'
@@ -121,7 +121,6 @@ export async function POST(req: NextRequest) {
         agg: buildAgg(newLines),
       }
       db.salesImports.push(imp)
-      pushEvent(db, 'sales', `Import penjualan — ${imp.filename}`, `${imp.qty} pcs · omzet Rp ${Math.round(imp.omzet).toLocaleString('id-ID')} · ${imp.lineCount} baris baru${imp.dupCount ? `, ${imp.dupCount} duplikat dilewati` : ''}. Sudah diposting ke stock.`, parsed.periodFrom === parsed.periodTo ? parsed.periodFrom : `${parsed.periodFrom} s/d ${parsed.periodTo}`)
       return {
         duplicate: false as const,
         summary: summarize(db, imp),

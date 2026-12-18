@@ -104,11 +104,17 @@ export default function StockPage() {
 
   useEffect(() => { load() }, [load]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Hemat compute Neon: tidak ada polling agresif di background.
-  // Data diperbarui saat halaman kembali aktif; refresh manual tetap tersedia.
+  // Hemat compute Neon: TIDAK ada reload tiap fokus/alt-tab — tiap request API
+  // membukakan compute & transfer Neon. Reload otomatis maksimal 1x per 60 detik
+  // saat kembali aktif; refresh manual (tombol) tetap tersedia kapan saja.
+  const lastAutoLoad = useRef(0)
   useEffect(() => {
     const onVis = () => {
-      if (document.visibilityState === 'visible') load(true)
+      if (document.visibilityState !== 'visible') return
+      const now = Date.now()
+      if (now - lastAutoLoad.current < 60_000) return
+      lastAutoLoad.current = now
+      load(true)
     }
     document.addEventListener('visibilitychange', onVis)
     window.addEventListener('focus', onVis)

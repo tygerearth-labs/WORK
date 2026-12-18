@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from 'next'
 import './globals.css'
 import { ToastProvider } from '@/components/ui'
-import { NotifyProvider } from '@/components/notify'
 import { PwaProvider } from '@/components/pwa'
 import AppShell from '@/components/shell'
 
@@ -37,9 +36,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <div className="app-bg" aria-hidden="true" />
         <ToastProvider>
           <PwaProvider>
-            <NotifyProvider>
-              <AppShell>{children}</AppShell>
-            </NotifyProvider>
+            <AppShell>{children}</AppShell>
           </PwaProvider>
         </ToastProvider>
       </body>

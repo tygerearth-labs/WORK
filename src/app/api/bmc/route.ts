@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { ensureDB, mutate, pushEvent } from '@/lib/store'
+import { ensureDB, mutate } from '@/lib/store'
 import { parseBmcStock } from '@/lib/parse'
 import type { BmcResponse } from '@/lib/types'
 
@@ -85,7 +85,6 @@ export async function POST(req: NextRequest) {
       }
       const sku = new Set(rows.map((r) => r.kodeExtend).filter(Boolean)).size
       const stok = rows.reduce((s, r) => s + (r.stokAkhir || 0), 0)
-      pushEvent(db, 'master', 'Stock BMC diupdate', `${rows.length} baris · ${sku} kode extend · stok akhir ${stok.toLocaleString('id-ID')} pcs.`, file.name)
       return { rows: rows.length, sku, stok, stokZero: rows.filter((r) => !r.stokAkhir).length }
     })
     return NextResponse.json({ count: res.rows, sku: res.sku, stok: res.stok, filename: file.name })

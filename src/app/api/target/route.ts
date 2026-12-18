@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { ensureDB, mutate, pushEvent, todayBangkok } from '@/lib/store'
+import { ensureDB, mutate, todayBangkok } from '@/lib/store'
 import { buildTargetMonth, normalizeConfig } from '@/lib/target'
 import type { TargetConfig } from '@/lib/types'
 
@@ -24,8 +24,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, message: 'Bulan tidak valid (format YYYY-MM).' }, { status: 400 })
   }
   const cfgIn = (body?.config ?? {}) as Partial<TargetConfig>
-  // silent = auto-save dari halaman Target — jangan spam notifikasi
-  const silent = body?.silent === true
 
   const saved = await mutate((db) => {
     db.target ??= {}
@@ -34,21 +32,6 @@ export async function POST(req: NextRequest) {
     }
     const next = normalizeConfig(cfgIn, cur)
     db.target[month] = next
-
-    // Notifikasi summary setting target (qty pakai price point efektif dari data)
-    if (!silent) {
-      try {
-        const t = buildTargetMonth(db, month).totals
-        pushEvent(
-          db,
-          'target',
-          `Setting target ${month} disimpan`,
-          `TARGET VALUE Rp ${t.value.toLocaleString('id-ID')} · QTY ${Math.round(t.qty).toLocaleString('id-ID')} pcs · PRICE POINT Rp ${t.pricePoint ? Math.round(t.pricePoint).toLocaleString('id-ID') : '—'}.`,
-        )
-      } catch {
-        pushEvent(db, 'target', `Setting target ${month} disimpan`, `TARGET VALUE Rp ${next.value.toLocaleString('id-ID')}.`)
-      }
-    }
     return next
   })
 

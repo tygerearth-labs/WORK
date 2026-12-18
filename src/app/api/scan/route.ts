@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { barcodeCandidates } from '@/lib/barcode'
 import {
-  ensureDB, mutate, pushEvent, todayBangkok, dayBangkok, normLabel,
+  ensureDB, mutate, todayBangkok, dayBangkok, normLabel,
   upsertStockRow, globalQOf, findMasterByArtikel, addHist,
 } from '@/lib/store'
 import type { DB, MasterBrief, ScanEntry } from '@/lib/types'
@@ -134,16 +134,6 @@ export async function POST(req: NextRequest) {
       hjp: info?.hjp,
       modul: info?.modul,
     })
-    // Notifikasi summary barang masuk
-    const todayQty = d.scanLog
-      .filter((e) => dayBangkok(e.ts) === todayBangkok())
-      .reduce((s, e) => s + e.qty, 0)
-    pushEvent(
-      d,
-      'stock',
-      'Barang masuk discan',
-      `${info?.kode || artikel} · ${sizeLabel} — +${qty} pcs. Stock real ${row.qty} pcs. Total masuk hari ini ${todayQty} pcs.`,
-    )
     return row.qty
   })
 

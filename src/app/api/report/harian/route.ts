@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { ensureDB, mutate, pushEvent, todayBangkok } from '@/lib/store'
+import { ensureDB, mutate, todayBangkok } from '@/lib/store'
 import type { DailyInput, HarianDay, HarianMonthResponse } from '@/lib/types'
 
 export const dynamic = 'force-dynamic'
@@ -220,27 +220,6 @@ export async function POST(req: NextRequest) {
     cur.modalTotal = (cur.modal || 0) - (typeof cur.modalBawaan === 'number' ? cur.modalBawaan : (cur.modal || 0))
     cur.updatedAt = new Date().toISOString()
     d.daily[date] = cur
-
-    // Notifikasi summary validasi omset (hanya saat menyimpan validasi settle fisik)
-    const isValidasi = ['tunaiFisik', 'qrisFisik', 'debitFisik', 'modal', 'modalBawaan'].some((k) => fields[k] !== undefined)
-    if (isValidasi) {
-      // omset LPH tanggal tsb dari agregat import yang sudah diposting
-      let omsetLph = 0
-      for (const imp of d.salesImports) {
-        if (imp.status !== 'applied') continue
-        omsetLph += imp.agg?.[date]?.netto || 0
-      }
-      const tunai = cur.tunaiFisik || 0
-      const selisih = omsetLph - tunai - (cur.qrisFisik || 0) - (cur.debitFisik || 0)
-      pushEvent(
-        d,
-        'validasi',
-        selisih === 0 ? `Validasi omset ${date} — CLOP` : `Validasi omset ${date} tersimpan`,
-        selisih === 0
-          ? `Omset ${Math.round(omsetLph).toLocaleString('id-ID')} = Tunai ${tunai.toLocaleString('id-ID')} + QRIS ${(cur.qrisFisik || 0).toLocaleString('id-ID')} + Debit ${(cur.debitFisik || 0).toLocaleString('id-ID')} — tanpa selisih.`
-          : `Omset LPH ${Math.round(omsetLph).toLocaleString('id-ID')} · Tunai ${tunai.toLocaleString('id-ID')} · QRIS ${(cur.qrisFisik || 0).toLocaleString('id-ID')} · Debit ${(cur.debitFisik || 0).toLocaleString('id-ID')} — selisih ${Math.round(selisih).toLocaleString('id-ID')}.`,
-      )
-    }
     return cur
   })
 

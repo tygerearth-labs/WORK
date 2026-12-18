@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { ensureDB, mutate, pushEvent, todayBangkok } from '@/lib/store'
+import { ensureDB, mutate, todayBangkok } from '@/lib/store'
 import type { VisitorDayResponse } from '@/lib/types'
 
 export const dynamic = 'force-dynamic'
@@ -68,8 +68,6 @@ export async function POST(req: NextRequest) {
     cur.visitors = hours
     cur.updatedAt = new Date().toISOString()
     db.daily[date] = cur
-    const totalVis = Object.values(hours).reduce((s, v) => s + v, 0)
-    pushEvent(db, 'visitor', 'Visitor diinput', `${date} — total ${totalVis} pengunjung per jam.`)
     return cur
   })
 

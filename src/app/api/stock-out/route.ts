@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { barcodeCandidates } from '@/lib/barcode'
 import {
   ensureDB, mutate, todayBangkok, dayBangkok, normLabel,
-  upsertStockRow, globalQOf, findMasterByArtikel, findStockRow, pushEvent, addHist,
+  upsertStockRow, globalQOf, findMasterByArtikel, findStockRow, addHist,
 } from '@/lib/store'
 import type { DB, MasterBrief, OutEntry } from '@/lib/types'
 
@@ -154,7 +154,6 @@ export async function POST(req: NextRequest) {
       hjp: info?.hjp,
       modul: info?.modul,
     })
-    pushEvent(d, 'out', 'Barang keluar (SJ/Retur)', `${artikel}${sizeLabel ? ' · ' + sizeLabel : ''} — ${qty} pcs. Sisa stock real ${r2.qty} pcs.`)
     return r2.qty
   })
 

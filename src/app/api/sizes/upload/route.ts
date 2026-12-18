@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { mutate, pushEvent } from '@/lib/store'
+import { mutate } from '@/lib/store'
 import { parseMasterSize } from '@/lib/parse'
 
 export const dynamic = 'force-dynamic'
@@ -23,7 +23,6 @@ export async function POST(req: NextRequest) {
         importedAt: new Date().toISOString(),
         filename: file.name,
       }
-      pushEvent(db, 'sizes', 'Master Size diupdate', `${activeCount} kode ukuran aktif.`, file.name)
     })
     return NextResponse.json({ count: rows.length, activeCount, filename: file.name })
   } catch (e) {

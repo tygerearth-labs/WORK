@@ -1,0 +1,15 @@
+# dependencies
+node_modules/
+
+# next.js build output
+.next/
+out/
+
+# misc
+.DS_Store
+*.tsbuildinfo
+.vercel
+
+# env & secrets (jangan pernah di-commit)
+.env
+.env.local

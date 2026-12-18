@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { ensureDB, mutate, normLabel, pushEvent, upsertStockRow, globalQOf } from '@/lib/store'
+import { ensureDB, mutate, normLabel, upsertStockRow, globalQOf } from '@/lib/store'
 
 export const dynamic = 'force-dynamic'
 
@@ -36,7 +36,6 @@ export async function POST(req: NextRequest) {
 
   const newQty = await mutate((d) => {
     const row = upsertStockRow(d, artikel, code, label, delta)
-    pushEvent(d, 'stock', 'Penyesuaian stock real', `${artikel}${label ? ' · ' + label : ''} — ${delta > 0 ? '+' : ''}${delta} → ${row.qty} pcs.`)
     return row.qty
   })
   const gq = globalQOf(db, artikel)

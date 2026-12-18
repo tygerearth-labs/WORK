@@ -4,7 +4,6 @@ import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { cx, Icon } from './ui'
-import { NotifyBell } from './notify'
 import { usePwa } from './pwa'
 import VisitorFab from './visitor-fab'
 import LookSizeFab from './look-size'
@@ -99,7 +98,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 <Icon name="cog" className="w-5 h-5" />
                 Pengaturan
               </Link>
-              <NotifyBell />
             </div>
           </div>
         </div>
@@ -117,7 +115,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <NotifyBell />
             <Link
               href="/panduan"
               className={cx(

@@ -256,18 +256,7 @@ export interface SalesAggDay {
 /** agregat penjualan per tanggal (pengganti penyimpanan baris Excel mentah) */
 export type SalesAgg = Record<string, SalesAggDay>
 
-/** Log kejadian utk notifikasi (halaman lain mengetahui ada update data) */
-export interface AppEvent {
-  id: number // urut monoton, 1 = event pertama
-  ts: string
-  kind: 'sales' | 'master' | 'sizes' | 'stock' | 'out' | 'visitor' | 'target' | 'validasi' | 'controlling'
-  title: string
-  detail?: string
-  actor?: string // nama file / sumber, mis. nama Excel
-}
-
 export interface DB {
-  events?: AppEvent[]
   histLog?: HistEntry[]
   master: {
     importedAt?: string
@@ -639,13 +628,6 @@ export interface OmsetReportResponse {
     eventTarget: number // target bulan penuh
     acvForecast: number | null
   }
-}
-
-/** GET /api/events — log kejadian terbaru (polling notifikasi client) */
-export interface EventsResponse {
-  events: AppEvent[]
-  lastId: number
-  counts: { master: number; masterQty: number; stockReal: number; salesImports: number }
 }
 
 /** Scan terakhir (dashboard) + kode master hasil lookup artikel (mis. 137012712 → 137012712HT) */

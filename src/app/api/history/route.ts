@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import {
-  ensureDB, mutate, pushEvent, todayBangkok, dayBangkok, normLabel,
+  ensureDB, mutate, todayBangkok, normLabel,
   upsertStockRow, findMasterByArtikel, addHist,
 } from '@/lib/store'
 import type { HistArtikelSummary, HistEntry, HistoryResponse } from '@/lib/types'
@@ -166,7 +166,6 @@ export async function POST(req: NextRequest) {
 
   await mutate((d) => {
     addHist(d, entry)
-    pushEvent(d, 'stock', 'Barang dikirim (shipment)', `${info?.kode || artikel} · ${sizeRow.label} — ${qty} pcs DIKIRIM dari prinsipal. Belum masuk stock real — tandai DITERIMA di halaman History setelah barang tiba.`)
   })
 
   return NextResponse.json({ ok: true, entry })
@@ -192,10 +191,8 @@ export async function PATCH(req: NextRequest) {
     h.receivedDate = todayBangkok()
     if (h.type === 'MASUK') {
       const row = upsertStockRow(d, h.artikel, h.sizeCode, h.sizeLabel, h.qty)
-      pushEvent(d, 'stock', 'Shipment diterima', `${h.artikel} · ${h.sizeLabel} — +${h.qty} pcs masuk ke Stock Real Pop Up (sisa ${row.qty} pcs). Dikirim ${dayBangkok(h.ts)}, diterima hari ini.`)
       return { ok: true, type: h.type, sisa: row.qty }
     }
-    pushEvent(d, 'out', 'Barang keluar diterima', `${h.artikel} · ${h.sizeLabel} — ${h.qty} pcs dikonfirmasi diterima tujuan (stock sudah dikurangi saat dikirim).`)
     return { ok: true, type: h.type }
   })
 
@@ -219,7 +216,6 @@ export async function DELETE(req: NextRequest) {
     }
     if (h.status === 'DITERIMA' && h.type === 'MASUK') {
       upsertStockRow(d, h.artikel, h.sizeCode, h.sizeLabel, -h.qty)
-      pushEvent(d, 'stock', 'Shipment dibatalkan', `${h.artikel} · ${h.sizeLabel} — ${h.qty} pcs ditarik dari stock real (entri shipment dihapus).`)
     }
     list.splice(idx, 1)
     return { ok: true }

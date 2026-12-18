@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import {
-  ensureDB, mutate, pushEvent, normLabel, dayBangkok, todayBangkok,
+  ensureDB, mutate, normLabel, dayBangkok, todayBangkok,
   upsertStockRow, globalQOf, findMasterByArtikel, findStockRow, addHist,
 } from '@/lib/store'
 import { parseStockRows } from '@/lib/stock-xlsx'
@@ -136,13 +136,6 @@ export async function POST(req: NextRequest) {
         return s + g.qty * (m?.hjp || 0)
       }, 0)
       const stockTotal = d.stockReal.reduce((s, r) => s + r.qty, 0)
-      pushEvent(
-        d,
-        'out',
-        'Barang keluar via Excel',
-        `${file.name} — ${totalQty} pcs barang keluar (SJ/retur digabung) (${list.length} kombinasi artikel+size). Stock real total ${stockTotal} pcs.${errors.length ? ` ${errors.length} baris ditolak.` : ''}`,
-        file.name,
-      )
 
       if (d.outLog.length > 2000) d.outLog = d.outLog.slice(-2000)
       return { list, totalQty, stockTotal, nilai }

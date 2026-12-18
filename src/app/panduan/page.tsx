@@ -32,7 +32,6 @@ const STEPS: { no: number; title: string; icon: string; desc: string; points: st
       'Scan barcode barang masuk di halaman Scan (scanner laptop langsung ke kolom input, atau tombol Kamera di HP). Barcode 11 digit: artikel 9 digit + kode size 2 digit.',
       'Bisa juga UPLOAD EXCEL dengan template: klik Template (download contoh) → isi kolom BARCODE / ARTIKEL + KODE SIZE + QTY → klik Upload Excel.',
       'Tombol bulat BIRU (Looking Size Stock) di kanan bawah: scan barcode untuk melihat TABLE UKURAN TERSEDIA suatu artikel.',
-      'Setiap masuk barang memunculkan notifikasi summary (ikon lonceng).',
     ],
     href: '/scan',
     hrefLabel: 'Buka halaman Scan',
@@ -74,7 +73,7 @@ const STEPS: { no: number; title: string; icon: string; desc: string; points: st
       'Tab CEK DISPLAY: scan barcode semua barang yang ada di display (rak/meja pajang) → hasil: tabel artikel yang terdisplay (qty + ukuran) + tabel BELUM TERDISPLAY (artikel yang masih ada stok tapi tidak muncul di hasil scan) — dipakai memastikan tidak ada artikel yang lupa dipajang.',
       'Tab STOCK OPNAME: scan SEMUA barang fisik di pop up satu per satu → per artikel dibandingkan dgn Stock Real sistem: selisih MINUS (fisik < sistem = indikasi hilang, merah) / PLUS (fisik > sistem = ekstra/masuk belum tercatat, kuning) / cocok (hijau). Breakdown per ukuran menunjukkan ukuran mana yang selisih (angka fisik/sistem).',
       'Artikel ghost hasil selisih import penjualan tidak diikutkan; produk tersembunyi (PANJANG/REGULAR FIT/CARGO) tidak masuk daftar “belum display” karena memang tidak dipajang — tapi kalau discan tetap tercatat.',
-      'Tombol per sesi: Undo Terakhir (salah scan), Reset (buang sesi), Selesai & Simpan (arsip ke Riwayat Sesi + notifikasi). Entri scan bisa dihapus satu-satu dari daftar scan terakhir.',
+      'Tombol per sesi: Undo Terakhir (salah scan), Reset (buang sesi), Selesai & Simpan (arsip ke Riwayat Sesi). Entri scan bisa dihapus satu-satu dari daftar scan terakhir.',
       'Report Teks (Copy-Paste): ringkasan siap WhatsApp — cek display (yang belum terdisplay) atau opname (minus/plus per artikel).',
       'Sesi tersimpan per tab: sesi Cek Display dan Stock Opname saling tidak ganggu; riwayat 12 sesi terakhir per tab bisa dibuka lagi hasilnya.',
     ],
@@ -127,7 +126,6 @@ const STEPS: { no: number; title: string; icon: string; desc: string; points: st
     points: [
       'Isi jumlah pengunjung per jam (10:00–21:00) → Simpan.',
       'Total otomatis menjadi angka IN di Report > Data Daily, dipakai menghitung Conversion Rate & No Buy.',
-      'Setiap input memunculkan notifikasi summary visitor.',
     ],
   },
   {
@@ -153,7 +151,6 @@ const STEPS: { no: number; title: string; icon: string; desc: string; points: st
       'Report > Validasi: pilih tanggal, isi TUNAI (OMSET) = uang tunai hasil penjualan SAJA, QRIS & DEBIT settle BRI.',
       'TUNAI MODAL DIPISAH dari omset — modal yang dibawa diinput di baris terpisah, tidak dihitung dalam rumus.',
       'Status CLOP = Omset − Tunai − QRIS − Debit = 0 (tanpa minus). Saat CLOP, panel Quick Report Omset terbuka → klik Copy → tempel ke WhatsApp.',
-      'Setiap simpan validasi memunculkan notifikasi summary (CLOP / selisih).',
     ],
     href: '/report',
     hrefLabel: 'Buka halaman Report',
@@ -249,15 +246,10 @@ export default function PanduanPage() {
         </Card>
       ))}
 
-      {/* notifikasi & install */}
+      {/* install */}
       <Card>
-        <CardHeader title="Notifikasi & Install Aplikasi" desc="Agar semua perubahan data langsung terlihat oleh tim" />
+        <CardHeader title="Install Aplikasi (PWA)" desc="Aplikasi bisa dipasang di desktop & HP" />
         <div className="p-4 grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-zinc-300 leading-5">
-          <div className="rounded-xl bg-white/5 border border-white/10 p-3">
-            <div className="font-bold text-zinc-100 mb-1 flex items-center gap-2"><Icon name="bell" className="w-4 h-4 text-amber-300" /> Notifikasi Summary</div>
-            Klik ikon lonceng (kiri bawah / header HP) → <b>Aktifkan</b> notifikasi. Akan muncul pemberitahuan untuk:
-            <b> barang masuk &amp; keluar</b>, <b>import/posting penjualan</b>, <b>validasi omset (CLOP / selisih)</b>, <b>setting target</b>, dan <b>input visitor</b> — lengkap dengan ringkasan angkanya.
-          </div>
           <div className="rounded-xl bg-white/5 border border-white/10 p-3">
             <div className="font-bold text-zinc-100 mb-1 flex items-center gap-2"><Icon name="install" className="w-4 h-4 text-emerald-300" /> Install di Desktop / HP</div>
             Aplikasi bisa diinstall (PWA): di Chrome/Edge klik tombol <b>Install App</b> di sidebar (atau ikon install di address bar); di HP gunakan <b>Tambahkan ke Layar Utama</b>. Kamera scan butuh alamat <b>HTTPS</b>.

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import {
-  ensureDB, mutate, pushEvent, normLabel, dayBangkok,
+  ensureDB, mutate, normLabel, dayBangkok,
   upsertStockRow, globalQOf, findMasterByArtikel, addHist,
 } from '@/lib/store'
 import { parseStockRows } from '@/lib/stock-xlsx'
@@ -123,13 +123,6 @@ export async function POST(req: NextRequest) {
       const list = [...acc.values()]
       const totalQty = list.reduce((s, g) => s + g.qty, 0)
       const stockTotal = d.stockReal.reduce((s, r) => s + r.qty, 0)
-      pushEvent(
-        d,
-        'stock',
-        'Barang masuk via Excel',
-        `${file.name} — ${totalQty} pcs masuk (${list.length} kombinasi artikel+size). Stock real total ${stockTotal} pcs.${errors.length ? ` ${errors.length} baris ditolak.` : ''}`,
-        file.name,
-      )
 
       // log besar tetap dibatasi
       if (d.scanLog.length > 1000) d.scanLog = d.scanLog.slice(-1000)

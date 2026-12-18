@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { applySalesGroups, mutate, pushEvent, restoreSalesGroups } from '@/lib/store'
+import { applySalesGroups, mutate, restoreSalesGroups } from '@/lib/store'
 
 type Ctx = { params: Promise<{ id: string }> }
 
@@ -24,7 +24,6 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       const posted = applySalesGroups(db, imp.groups)
       imp.status = 'applied'
       imp.appliedAt = new Date().toISOString()
-      pushEvent(db, 'sales', `Penjualan diposting ke stock — ${imp.filename}`, `${posted.deducted} pcs dikurangi dari stock real.`, imp.periodFrom === imp.periodTo ? imp.periodFrom : `${imp.periodFrom} s/d ${imp.periodTo}`)
       return { ok: true as const, deducted: posted.deducted, createdCount: posted.created.length, created: posted.created.slice(0, 30), groups: imp.groups.length }
     }
 
@@ -33,7 +32,6 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       const restored = restoreSalesGroups(db, imp.groups)
       imp.status = 'pending'
       imp.appliedAt = undefined
-      pushEvent(db, 'sales', `Posting penjualan dibatalkan — ${imp.filename}`, `${restored} pcs dikembalikan ke stock real.`, imp.periodFrom === imp.periodTo ? imp.periodFrom : `${imp.periodFrom} s/d ${imp.periodTo}`)
       return { ok: true as const, restored, groups: imp.groups.length }
     }
 

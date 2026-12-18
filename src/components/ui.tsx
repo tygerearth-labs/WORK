@@ -54,13 +54,20 @@ function isNum(s: string): boolean {
   return /^[\d.]+$/.test(s)
 }
 
-export async function api<T>(url: string, init?: RequestInit): Promise<T> {
-  const isForm = init?.body instanceof FormData
-  const res = await fetch(url, {
-    ...init,
-    headers: isForm ? init?.headers : { 'Content-Type': 'application/json', ...(init?.headers || {}) },
-  })
-  const j = await res.json().catch(() => ({}))
+// ---------- API client: dedupe + cache singkat utk GET (hemat request ke Neon) ----------
+// Setiap request API membukakan compute Neon & (server) mengunduh doc DB.
+// Cache GET 10 detik + dedupe request identik paralel memangkas request yang
+// tidak perlu saat berpindah halaman / komponen memuat bersamaan. Setiap
+// request non-GET (mutasi data) menghapus cache supaya data tetap segar.
+const API_CACHE_TTL = 10_000
+const apiCache = new Map<string, { ts: number; data: unknown }>()
+const apiInflight = new Map<string, Promise<unknown>>()
+
+function apiCacheClear(): void {
+  apiCache.clear()
+}
+
+function parseApiResult<T>(res: Response, j: unknown): T {
   if (!res.ok) {
     // payload dibawa ikut supaya pemanggil bisa membaca field tambahan (mis. needSize + daftar sizes)
     const err = new Error((j as { message?: string })?.message || `HTTP ${res.status}`) as Error & { payload?: unknown }
@@ -68,6 +75,51 @@ export async function api<T>(url: string, init?: RequestInit): Promise<T> {
     throw err
   }
   return j as T
+}
+
+export async function api<T>(url: string, init?: RequestInit): Promise<T> {
+  const method = (init?.method || 'GET').toUpperCase()
+
+  if (method !== 'GET') {
+    apiCacheClear()
+    const isForm = init?.body instanceof FormData
+    const res = await fetch(url, {
+      ...init,
+      headers: isForm ? init?.headers : { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    })
+    const j = await res.json().catch(() => ({}))
+    const out = parseApiResult<T>(res, j)
+    apiCacheClear() // bersihkan sekali lagi — GET paralel yang resolve belakangan tak boleh menimpa
+    return out
+  }
+
+  // cache: 'no-store' = bypass (dipakai tombol refresh manual yang butuh data segar)
+  if (init?.cache === 'no-store') {
+    const isForm = init?.body instanceof FormData
+    const res = await fetch(url, {
+      ...init,
+      headers: isForm ? init?.headers : { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    })
+    const j = await res.json().catch(() => ({}))
+    return parseApiResult<T>(res, j)
+  }
+
+  const hit = apiCache.get(url)
+  if (hit && Date.now() - hit.ts < API_CACHE_TTL) return hit.data as T
+
+  const pending = apiInflight.get(url)
+  if (pending) return pending as Promise<T>
+
+  const p = fetch(url, { ...init, headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) } })
+    .then(async (res) => {
+      const j = await res.json().catch(() => ({}))
+      const out = parseApiResult<T>(res, j)
+      apiCache.set(url, { ts: Date.now(), data: out })
+      return out
+    })
+    .finally(() => { apiInflight.delete(url) })
+  apiInflight.set(url, p as Promise<unknown>)
+  return p
 }
 
 // ---------- audio (beep scan) ----------

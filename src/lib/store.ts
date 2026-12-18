@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import zlib from 'zlib'
-import type { AppEvent, DB, HistEntry, MasterItem, SalesGroup, SizeRow, StockRow, ControlSession } from './types'
+import type { DB, HistEntry, MasterItem, SalesGroup, SizeRow, StockRow, ControlSession } from './types'
 import { buildAgg, salesHash } from './sales-agg'
 import { getSql, neonEnabled, wrapDbError } from './neon'
 
@@ -27,7 +27,12 @@ import { getSql, neonEnabled, wrapDbError } from './neon'
 const DATA_DIR = path.join(process.cwd(), 'data')
 const DB_FILE = path.join(DATA_DIR, 'db.json')
 
-const g = globalThis as unknown as { __popdb?: DB; __popdbVersion?: number; __popSchema?: boolean }
+const g = globalThis as unknown as {
+  __popdb?: DB
+  __popdbVersion?: number
+  __popSchema?: boolean
+  __popLoad?: Promise<{ db: DB; version: number }> | null
+}
 
 function emptyDB(): DB {
   return {
@@ -47,7 +52,6 @@ function emptyDB(): DB {
 
 /** Pastikan semua key ada (cache lama / dokumen lama dari Neon). */
 function normalizeDB(db: DB): DB {
-  db.events ??= []
   db.master ??= { items: [] }
   db.master.items ??= []
   db.sizes ??= { rows: [] }
@@ -62,11 +66,14 @@ function normalizeDB(db: DB): DB {
   db.salesImports ??= []
   db.daily ??= {}
   db.target ??= {}
-  // bersihkan sisa fitur CCTV semua versi (kunci 'cctv' = snapshot lama, 'cctvCameras' = config
-  // live view) — hilang permanen dari DB saat berikutnya disimpan
+  // bersihkan sisa fitur lama: CCTV semua versi (kunci 'cctv' = snapshot lama,
+  // 'cctvCameras' = config live view) dan 'events' = log notifikasi (fitur dihapus —
+  // polling /api/events tiap perangkat membukakan query DB free tier) — hilang
+  // permanen dari DB saat berikutnya disimpan
   const leftover = db as unknown as Record<string, unknown>
   if ('cctv' in leftover) delete leftover.cctv
   if ('cctvCameras' in leftover) delete leftover.cctvCameras
+  if ('events' in leftover) delete leftover.events
   return db
 }
 
@@ -135,8 +142,6 @@ function migrateSalesImports(db: DB): boolean {
  * lalu tandai bagApplied supaya tidak dipotong dua kali.
  */
 function repairBagStock(db: DB): boolean {
-  let total = 0
-  let imports = 0
   let touched = false
   for (const imp of db.salesImports) {
     if (imp.status !== 'applied' || imp.bagApplied) continue
@@ -160,40 +165,10 @@ function repairBagStock(db: DB): boolean {
       }
     }
     if (dayTotal === 0) continue
-    const posted = applySalesGroups(db, bagGroups)
+    applySalesGroups(db, bagGroups)
     imp.groups = [...(imp.groups || []), ...bagGroups]
-    total += posted.deducted
-    imports++
-  }
-  if (total > 0) {
-    pushEvent(
-      db,
-      'sales',
-      'Koreksi otomatis stock shopping bag',
-      `${total} pcs penjualan bag SPBOND dari ${imports} import lama sekarang dikurangkan dari stock real — sebelumnya baris bag ditandai BUKAN PRODUK MASTER oleh LPH sehingga tidak motong stock.`,
-    )
   }
   return touched
-}
-
-/**
- * Catat kejadian (utk notifikasi antar perangkat). Dipanggil DI DALAM mutate()
- * sebelum ditulis: db + events tersimpan atomik bersama perubahan datanya.
- * Cap 60 event terakhir, id urut monoton.
- */
-export function pushEvent(db: DB, kind: AppEvent['kind'], title: string, detail?: string, actor?: string): void {
-  db.events ??= []
-  const last = db.events[0]
-  const ev: AppEvent = {
-    id: (last?.id || 0) + 1,
-    ts: new Date().toISOString(),
-    kind,
-    title,
-    detail,
-    actor,
-  }
-  db.events.unshift(ev)
-  if (db.events.length > 60) db.events.length = 60
 }
 
 // ============================== BACKEND FILE (dev lokal) ==============================
@@ -298,6 +273,29 @@ async function loadNeon(): Promise<{ db: DB; version: number }> {
   return { db: decodeDoc(rows[0].doc), version: Number(rows[0].version) }
 }
 
+/**
+ * Cek versi dokumen TANPA mengunduh doc (query mungil, transfer beberapa byte).
+ * Dipakai ensureDB() agar doc penuh hanya diunduh bila datanya benar-benar berubah
+ * (version di-increment setiap saveNeon) — hemat kuota transfer/komputasi Neon.
+ */
+async function loadNeonVersion(): Promise<number> {
+  const rows = (await sqlClient()`SELECT version FROM app_state WHERE id = 1`) as {
+    version: string | number
+  }[]
+  return rows.length === 0 ? -1 : Number(rows[0].version)
+}
+
+/**
+ * Dedupe muat penuh: beberapa request paralel di instance yang sama menunggu
+ * SATU SELECT doc (bukan masing-masing mengunduh doc penuh).
+ */
+function loadNeonDedup(): Promise<{ db: DB; version: number }> {
+  if (!g.__popLoad) {
+    g.__popLoad = loadNeon().finally(() => { g.__popLoad = null })
+  }
+  return g.__popLoad
+}
+
 /** Simpan dengan optimistic locking: true = sukses, false = konflik (ada penulis lain). */
 async function saveNeon(db: DB, expectedVersion: number): Promise<boolean> {
   const rows = (await sqlClient()`UPDATE app_state
@@ -326,15 +324,29 @@ export function getDB(): DB {
 
 /**
  * Muat state TERBARU dari backend. Wajib di awal setiap handler API sebelum membaca data.
- * Backend Neon: selalu fetch terbaru dari server (anti data basi antar instance).
+ * Backend Neon — hemat kuota (komputasi & transfer paket gratis):
+ *   1. Bila instance ini sudah punya cache doc, cukup cek `version` (query mungil).
+ *      Doc penuh hanya diunduh ulang bila versinya berubah (ada penulis lain).
+ *   2. Beberapa ensureDB()/mutate() paralel berbagi satu unduhan (dedupe).
+ *      Kebenaran data tetap terjamin: version di-increment server setiap kali ada
+ *      penulisan, jadi cache otomatis basi begitu perangkat lain menyimpan.
  */
 export async function ensureDB(): Promise<DB> {
   if (!neonEnabled()) return getFileDB()
   try {
-    const { db, version } = await loadNeon()
+    if (g.__popdb && g.__popdbVersion != null) {
+      let cur = -1
+      try {
+        cur = await loadNeonVersion()
+      } catch {
+        // cek versi gagal (jaringan dsb.) — jatuh ke jalur muat penuh agar error terbungkus rapi
+      }
+      if (cur === g.__popdbVersion && g.__popdb) return g.__popdb
+    }
+    const { db, version } = await loadNeonDedup()
     if (migrateSalesImports(db)) {
-      await saveNeon(db, version)
-      g.__popdbVersion = version + 1
+      const ok = await saveNeon(db, version)
+      g.__popdbVersion = ok ? version + 1 : version
     } else {
       g.__popdbVersion = version
     }
@@ -361,7 +373,7 @@ export async function mutate<T>(fn: (db: DB) => T): Promise<T> {
     let db: DB
     let version: number
     try {
-      const loaded = await loadNeon()
+      const loaded = await loadNeonDedup()
       db = loaded.db
       version = loaded.version
     } catch (e) {

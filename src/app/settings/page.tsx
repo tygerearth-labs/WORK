@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, tanggalID, Badge, Button, Card, CardHeader, Icon, Input, Modal, useToast } from '@/components/ui'
 import LogoLoader from '@/components/logo-loader'
-import { useNotify } from '@/components/notify'
 import { usePwa } from '@/components/pwa'
 import type { SizeRow } from '@/lib/types'
 
@@ -17,7 +16,6 @@ export default function SettingsPage() {
   const [resetText, setResetText] = useState('')
   const sizeFileRef = useRef<HTMLInputElement>(null)
   const { toast } = useToast()
-  const { permission, enabled, toggleEnabled, requestPermission } = useNotify()
   const { canInstall, installed, promptInstall } = usePwa()
 
   const load = useCallback(() => {
@@ -77,48 +75,13 @@ export default function SettingsPage() {
     <div className="space-y-4">
       <div>
         <h1 className="text-lg md:text-xl font-extrabold text-white">Pengaturan</h1>
-        <p className="text-xs text-zinc-400 mt-0.5">Master size, format barcode, notifikasi, dan reset data</p>
+        <p className="text-xs text-zinc-400 mt-0.5">Master size, format barcode, install aplikasi, dan reset data</p>
       </div>
 
-      {/* Notifikasi + Install App (PWA) */}
+      {/* Install App (PWA) */}
       <Card>
-        <CardHeader title="Notifikasi & Aplikasi" desc="pembaruan penjualan / master + install di desktop & HP" />
+        <CardHeader title="Aplikasi (PWA)" desc="install aplikasi di desktop & HP" />
         <div className="p-4 space-y-3">
-          {/* Notifikasi */}
-          <div className="glass-tile rounded-xl p-3 flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-                <Icon name="bell" className="w-4 h-4 text-rose-300" />
-                Notifikasi Pembaruan
-              </div>
-              <div className="text-xs text-zinc-400 mt-1">
-                {permission === 'unsupported'
-                  ? 'Browser ini tidak mendukung Web Notification — update tetap muncul sebagai toast di aplikasi.'
-                  : permission === 'granted'
-                    ? enabled
-                      ? 'AKTIF — update penjualan & master dari perangkat lain muncul sebagai notifikasi OS.'
-                      : 'Izin diberikan, tetapi notifikasi dimatikan.'
-                    : 'Belum aktif — izinkan notifikasi agar update penjualan & master muncul walaupun aplikasi tidak sedang dibuka.'}
-              </div>
-            </div>
-            <div className="shrink-0">
-              {permission === 'unsupported' ? null : permission !== 'granted' ? (
-                <Button size="sm" onClick={() => void requestPermission()}>Aktifkan Notifikasi</Button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={toggleEnabled}
-                  className={
-                    'relative w-11 h-6 rounded-full transition-colors shrink-0 ' + (enabled ? 'bg-rose-500' : 'bg-white/15')
-                  }
-                  aria-label="Hidup/matikan notifikasi"
-                >
-                  <span className={'absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all ' + (enabled ? 'left-[22px]' : 'left-0.5')} />
-                </button>
-              )}
-            </div>
-          </div>
-
           {/* Install PWA */}
           <div className="glass-tile rounded-xl p-3 flex items-start justify-between gap-3">
             <div className="min-w-0">

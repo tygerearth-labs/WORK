@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { barcodeCandidates } from '@/lib/barcode'
 import {
-  ensureDB, mutate, pushEvent, normLabel, findMasterByArtikel,
+  ensureDB, mutate, normLabel, findMasterByArtikel,
   soldMapOf, outMapOf,
 } from '@/lib/store'
 import type {
@@ -240,7 +240,7 @@ function computeResult(db: DB, type: 'display' | 'opname', entries: ControlEntry
   return type === 'display' ? computeDisplay(db, entries) : computeOpname(db, entries)
 }
 
-/** teks ringkas hasil sesi (utk riwayat & notifikasi) */
+/** teks ringkas hasil sesi (utk riwayat) */
 function flagOf(result: ControlResult): string {
   if (result.kind === 'display') {
     return result.summary.belumCount === 0 ? 'semua artikel terdisplay' : `${result.summary.belumCount} artikel belum display`
@@ -325,12 +325,6 @@ export async function POST(req: NextRequest) {
         const result = computeResult(d, type, s.entries)
         const totalPcs = s.entries.reduce((x, e) => x + e.qty, 0)
         const artikelCount = new Set(s.entries.map((e) => e.artikel)).size
-        pushEvent(
-          d,
-          'controlling',
-          type === 'display' ? 'Sesi Cek Display selesai' : 'Sesi Stock Opname selesai',
-          `${totalPcs} pcs · ${artikelCount} artikel — ${flagOf(result)}`,
-        )
         // arsip: simpan maks MAX_HISTORY sesi selesai per tipe (terbaru) — riwayat tipe LAIN tidak boleh ikut terbuang
         const keep = sessions
           .filter((x) => x.type === type && x.finishedAt)
