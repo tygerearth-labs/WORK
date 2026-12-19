@@ -61,29 +61,44 @@ export async function GET() {
   // tidak terpengaruh batas log scan (log menyimpan entri terakhir saja)
   const stockMasukTotal = vis.reduce((s, v) => s + v.masuk, 0)
 
-  // ---------- SKU STOCK MENIPIS (main panel dashboard → popover detail artikel) ----------
-  // Patokan SAMA dgn halaman Stock Real: sisa ≤ 3 = MENIPIS, sisa ≤ 0 = habis/minus.
-  // Diurut sisa paling rendah duluan; items dipotong maks 300 biar respons tetap ringan
-  // (jumlah penuh tetap di `rows` — detail lengkap ada di halaman Stock Real).
+  // ---------- ARTIKEL STOCK MENIPIS (main panel dashboard → popover detail artikel) ----------
+  // DIHITUNG PER ARTIKEL, bukan per ukuran: 1 artikel dihitung SEKALI walau banyak ukurannya
+  // menipis. Artikel menipis = punya ≥1 ukuran dgn sisa ≤ 3 (patokan SAMA dgn halaman Stock
+  // Real: kuning = sisa ≤ 3, merah = 0/minus). Popover menampilkan breakdown ukuran menipisnya.
   const LOW_STOCK_THRESHOLD = 3
-  const LOW_STOCK_MAX_ITEMS = 300
-  const lowRows = vis
-    .filter((v) => v.r.qty <= LOW_STOCK_THRESHOLD)
-    .sort((a, b) => a.r.qty - b.r.qty || a.r.artikel.localeCompare(b.r.artikel) || a.r.sizeLabel.localeCompare(b.r.sizeLabel))
+  const LOW_STOCK_MAX_ARTIKELS = 300
+  const LOW_STOCK_MAX_SIZES = 12
+  const lowByArtikel = new Map<string, { totalQty: number; sizesTotal: number; low: { sizeLabel: string; qty: number }[] }>()
+  for (const v of vis) {
+    let e = lowByArtikel.get(v.r.artikel)
+    if (!e) {
+      e = { totalQty: 0, sizesTotal: 0, low: [] }
+      lowByArtikel.set(v.r.artikel, e)
+    }
+    e.totalQty += v.r.qty
+    e.sizesTotal += 1
+    if (v.r.qty <= LOW_STOCK_THRESHOLD) e.low.push({ sizeLabel: v.r.sizeLabel, qty: v.r.qty })
+  }
+  for (const e of lowByArtikel.values()) {
+    e.low.sort((a, b) => a.qty - b.qty || a.sizeLabel.localeCompare(b.sizeLabel))
+  }
+  const lowArtikels = [...lowByArtikel.entries()]
+    .filter(([, e]) => e.low.length > 0)
+    .sort((a, b) => a[1].totalQty - b[1].totalQty || a[0].localeCompare(b[0]))
   const lowStock = {
     threshold: LOW_STOCK_THRESHOLD,
-    rows: lowRows.length,
-    qty: lowRows.reduce((s, v) => s + v.r.qty, 0),
-    habis: lowRows.filter((v) => v.r.qty <= 0).length,
-    items: lowRows.slice(0, LOW_STOCK_MAX_ITEMS).map((v) => ({
-      artikel: v.r.artikel,
-      sizeLabel: v.r.sizeLabel,
-      qty: v.r.qty,
-      masuk: v.masuk,
-      sold: v.sold,
-      adj: v.adj,
+    artikels: lowArtikels.length,
+    sizes: lowArtikels.reduce((s, [, e]) => s + e.low.length, 0),
+    habisSizes: lowArtikels.reduce((s, [, e]) => s + e.low.filter((l) => l.qty <= 0).length, 0),
+    habisArtikels: lowArtikels.filter(([, e]) => e.totalQty <= 0).length,
+    items: lowArtikels.slice(0, LOW_STOCK_MAX_ARTIKELS).map(([artikel, e]) => ({
+      artikel,
+      totalQty: e.totalQty,
+      sizesTotal: e.sizesTotal,
+      low: e.low.slice(0, LOW_STOCK_MAX_SIZES),
+      lowMore: Math.max(0, e.low.length - LOW_STOCK_MAX_SIZES),
     })),
-    truncated: lowRows.length > LOW_STOCK_MAX_ITEMS,
+    truncated: lowArtikels.length > LOW_STOCK_MAX_ARTIKELS,
   }
 
   // kode master per artikel — utk panel Scan Terakhir: "137012712 · XL → 137012712HT · XL"

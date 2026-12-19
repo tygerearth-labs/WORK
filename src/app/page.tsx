@@ -71,12 +71,12 @@ export default function DashboardPage() {
     }
   }
 
-  // daftar SKU menipis tampil di popover — bisa difilter artikel/ukuran
+  // daftar ARTIKEL menipis tampil di popover — bisa difilter artikel/ukuran
   const lowItems = data?.lowStock.items || []
   const lowFiltered = useMemo(() => {
     const q = lowQuery.trim().toLowerCase()
     if (!q) return lowItems
-    return lowItems.filter((i) => i.artikel.toLowerCase().includes(q) || i.sizeLabel.toLowerCase().includes(q))
+    return lowItems.filter((i) => i.artikel.toLowerCase().includes(q) || i.low.some((l) => l.sizeLabel.toLowerCase().includes(q)))
   }, [lowItems, lowQuery])
 
   return (
@@ -206,7 +206,7 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            {/* SKU STOCK MENIPIS — klik tile → popover detail artikel */}
+            {/* ARTIKEL STOCK MENIPIS — dihitung PER ARTIKEL (1 artikel = 1 hitungan, bukan per ukuran); klik tile → popover detail */}
             <button
               ref={lowBtnRef}
               type="button"
@@ -219,36 +219,36 @@ export default function DashboardPage() {
             >
               <div className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-amber-400/80 to-transparent" />
               <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wide text-amber-200/80">
-                <Icon name="warn" className="w-4 h-4" /> SKU Stock Menipis
+                <Icon name="warn" className="w-4 h-4" /> Artikel Stock Menipis
                 <Icon name={lowPop ? 'x' : 'expand'} className="w-3.5 h-3.5 ml-auto text-zinc-400" />
               </div>
-              <div className="mt-1.5 text-2xl md:text-3xl font-extrabold text-white tabular-nums leading-none">
-                {data ? angka(data.lowStock.rows) : '-'} <span className="text-sm font-bold text-zinc-400">SKU</span>
+              <div className="mt-1.5 text-2xl md:text-3xl font-extrabold text-white tabular-nums leading-none" title="dihitung per artikel — 1 artikel dihitung sekali walau banyak ukurannya menipis">
+                {data ? angka(data.lowStock.artikels) : '-'} <span className="text-sm font-bold text-zinc-400">Artikel</span>
               </div>
               <div className="text-[11px] text-zinc-400 mt-2">
-                sisa ≤ {data ? data.lowStock.threshold : 3} pcs · klik lihat detail artikel
-                {data && data.lowStock.habis > 0 && <span className="text-rose-300 font-semibold"> · {angka(data.lowStock.habis)} habis</span>}
+                ada ukuran sisa ≤ {data ? data.lowStock.threshold : 3} pcs · {angka(data?.lowStock.sizes || 0)} ukuran menipis
+                {data && data.lowStock.habisArtikels > 0 && <span className="text-rose-300 font-semibold"> · {angka(data.lowStock.habisArtikels)} habis total</span>}
               </div>
             </button>
           </div>
         </div>
       </Card>
 
-      {/* ===== POPOVER DETAIL SKU STOCK MENIPIS ===== */}
+      {/* ===== POPOVER DETAIL ARTIKEL STOCK MENIPIS (per artikel + breakdown ukuran) ===== */}
       {lowPop && (
         <div
           ref={lowPopRef}
           role="dialog"
-          aria-label="Detail SKU stock menipis"
+          aria-label="Detail artikel stock menipis"
           style={{ left: lowPop.x, top: lowPop.y, width: 'min(360px, calc(100vw - 16px))', transform: lowPop.place === 'up' ? 'translateY(-100%)' : undefined }}
           className="fixed z-[80] glass rounded-2xl shadow-2xl overflow-hidden"
         >
           <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b divider-glass">
             <div className="min-w-0">
-              <div className="text-xs font-bold text-zinc-100">SKU Stock Menipis{data ? ` · ${angka(data.lowStock.rows)}` : ''}</div>
+              <div className="text-xs font-bold text-zinc-100">Artikel Stock Menipis{data ? ` · ${angka(data.lowStock.artikels)}` : ''}</div>
               <div className="text-[10px] text-zinc-400 mt-0.5">
-                patokan sama dgn Stock Real: sisa ≤ {data?.lowStock.threshold ?? 3} pcs
-                {data && data.lowStock.truncated ? ` · tampil ${angka(data.lowStock.items.length)} teratas dari ${angka(data.lowStock.rows)}` : ''}
+                per artikel · ada ukuran sisa ≤ {data?.lowStock.threshold ?? 3} pcs (patokan Stock Real)
+                {data && data.lowStock.truncated ? ` · tampil ${angka(data.lowStock.items.length)} teratas dari ${angka(data.lowStock.artikels)}` : ''}
               </div>
             </div>
             <button onClick={() => setLowPop(null)} className="p-1.5 rounded-lg hover:bg-white/10 text-zinc-400 shrink-0" aria-label="Tutup">
@@ -263,29 +263,42 @@ export default function DashboardPage() {
               </div>
             </div>
           )}
-          <div className="max-h-[260px] overflow-y-auto scrollbar-thin py-1">
+          <div className="max-h-[300px] overflow-y-auto scrollbar-thin py-1">
             {lowFiltered.length === 0 ? (
               <div className="px-3.5 py-4 text-center text-xs text-zinc-400">
-                {lowItems.length === 0 ? 'Tidak ada SKU menipis — stock aman' : 'Tidak ada yang cocok dengan pencarian'}
+                {lowItems.length === 0 ? 'Tidak ada artikel menipis — stock aman' : 'Tidak ada yang cocok dengan pencarian'}
               </div>
             ) : (
               lowFiltered.map((i) => (
                 <div
-                  key={`${i.artikel}|${i.sizeLabel}`}
-                  className="px-3.5 py-1.5 flex items-center justify-between gap-2 glass-row-hover"
-                  title={`Masuk ${angka(i.masuk)} · Terjual ${angka(i.sold)} · Adjust ${i.adj > 0 ? '+' : ''}${angka(i.adj)}`}
+                  key={i.artikel}
+                  className="px-3.5 py-2 glass-row-hover"
+                  title={`Total semua ukuran ${angka(i.totalQty)} pcs · ${i.low.length + i.lowMore} dari ${i.sizesTotal} ukuran menipis`}
                 >
-                  <div className="min-w-0 truncate">
-                    <span className="font-mono text-xs text-zinc-100">{i.artikel}</span>
-                    <span className="text-zinc-400"> · <span className="text-rose-300">{i.sizeLabel}</span></span>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0 truncate font-mono text-xs font-semibold text-zinc-100">{i.artikel}</div>
+                    {i.totalQty <= 0 ? <Badge tone="red">HABIS</Badge> : <Badge tone="amber">{angka(i.totalQty)} pcs</Badge>}
                   </div>
-                  {i.qty <= 0 ? <Badge tone="red">HABIS</Badge> : <Badge tone="amber">{angka(i.qty)} pcs</Badge>}
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {i.low.map((l) => (
+                      <span
+                        key={l.sizeLabel}
+                        className={cx(
+                          'inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold border',
+                          l.qty <= 0 ? 'bg-rose-500/15 text-rose-200 border-rose-400/30' : 'bg-amber-500/15 text-amber-200 border-amber-400/30',
+                        )}
+                      >
+                        {l.sizeLabel} · {l.qty <= 0 ? 'habis' : `${l.qty} pcs`}
+                      </span>
+                    ))}
+                    {i.lowMore > 0 && <span className="text-[10px] text-zinc-400 self-center">+{i.lowMore} ukuran lagi</span>}
+                  </div>
                 </div>
               ))
             )}
           </div>
           <div className="px-3.5 py-2 border-t divider-glass flex items-center justify-between gap-2">
-            <span className="text-[10px] text-zinc-500">Sisa = Masuk − Terjual − Keluar + Adjust</span>
+            <span className="text-[10px] text-zinc-500">Badge = total sisa semua ukuran</span>
             <Link href="/stock"><Button size="sm" variant="secondary">Buka Stock Real</Button></Link>
           </div>
         </div>

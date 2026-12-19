@@ -671,17 +671,31 @@ export interface SummaryResponse {
   stockOut: { qty: number; count: number; todayQty: number; lastTs?: string }
   scan: { todayQty: number; todayCount: number; lastTs?: string }
   sales: { imports: number; qty: number; omzet: number; pending: number; appliedQty: number; omzetProduk: number; omzetBag: number; qtyProduk: number; qtyBag: number }
-  /** SKU (artikel+size) stock real MENIPIS — patokan sama dgn halaman Stock Real: sisa ≤ threshold (3) */
+  /** ARTIKEL stock real MENIPIS — dihitung PER ARTIKEL (1 artikel = 1 hitungan walau banyak
+   *  ukurannya menipis). Artikel menipis = punya ≥1 ukuran dgn sisa ≤ threshold (patokan sama
+   *  dgn halaman Stock Real: kuning = sisa ≤ 3, merah = 0/minus). */
   lowStock: {
     threshold: number
-    /** jumlah SKU (artikel+size) menipis */
-    rows: number
-    /** total pcs dari semua SKU menipis */
-    qty: number
-    /** di antaranya yang sisa 0 / minus (habis) */
-    habis: number
-    /** detail per SKU, urut sisa paling rendah duluan (dipotong maks 300 agar respons ringan) */
-    items: { artikel: string; sizeLabel: string; qty: number; masuk: number; sold: number; adj: number }[]
+    /** jumlah ARTIKEL menipis (unik per artikel — bukan per ukuran) */
+    artikels: number
+    /** total ukuran (baris) yang menipis di seluruh artikel */
+    sizes: number
+    /** ukuran menipis yang sisa 0 / minus */
+    habisSizes: number
+    /** artikel yang total sisa SEMUA ukurannya ≤ 0 (habis total) */
+    habisArtikels: number
+    /** detail per artikel, paling habis duluan (totalQty terkecil); dipotong maks 300 */
+    items: {
+      artikel: string
+      /** total sisa semua ukuran artikel ini */
+      totalQty: number
+      /** jumlah ukuran (baris stock) artikel ini */
+      sizesTotal: number
+      /** ukuran menipis (sisa ≤ threshold), urut terkecil; maks 12 sisanya di lowMore */
+      low: { sizeLabel: string; qty: number }[]
+      /** jumlah ukuran menipis yang tidak ikut di `low` */
+      lowMore: number
+    }[]
     /** true bila items dipotong (lihat lengkap di halaman Stock Real) */
     truncated: boolean
   }
