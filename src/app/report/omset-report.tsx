@@ -108,8 +108,11 @@ function buildReportText(r: OmsetReportResponse, eventName: string): string {
   L.push(`Total Netto :\t${rp(p.nettoTotal)}`)
   L.push(`Total Netto (Diluar Spbond) :\t${rp(p.netto)}`)
   L.push('')
-  L.push(`Target Qty :\t${fmtInt(p.targetQty)} Pcs`)
-  L.push(`Target Settle :\t${rp(p.targetValue)}`)
+  // Baris target & ACV = basis TARGET BULANAN (bulan penuh, dari halaman Target):
+  //   Target Qty    = target QTY bulanan        → Acv Qty    = Total Qty ÷ Target Qty bulanan × 100
+  //   Target Settle = target Settle BULANAN     → Acv Settle = Total Netto (Settle) ÷ Target bulanan × 100
+  L.push(`Target Qty :\t${fmtInt(p.targetQtyMonth)} Pcs`)
+  L.push(`Target Settle :\t${rp(p.eventTarget)}`)
   L.push(`Acv Qty :\t${pct(p.acvQty)}`)
   L.push(`Acv Settle :\t${pct(p.acvSettle)}`)
   L.push(`Average :\t${rpOrDiv(p.average)}`)
@@ -280,7 +283,7 @@ export default function OmsetReportCard({ date, unlocked }: { date: string; unlo
                   <Icon name="warn" className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
                   <div className="text-xs text-amber-200 leading-5 min-w-0">
                     <b>Target Bulanan belum diisi (Rp 0).</b>
-                    {' '}Karena itu <b>Target Harian</b>, <b>Achievment harian</b>, <b>Target Event Pop Up</b>, <b>Achievment bulanan</b> dan <b>Acv Forecast</b> tampil Rp.0 / #DIV/0! — angkanya tidak bisa dihitung.
+                    {' '}Karena itu <b>Target Harian</b>, <b>Achievment harian</b>, <b>Target Qty</b>, <b>Target Settle</b>, <b>Acv Qty</b>, <b>Acv Settle</b>, <b>Target Event Pop Up</b>, <b>Achievment bulanan</b> dan <b>Acv Forecast</b> tampil Rp.0 / #DIV/0! — angkanya tidak bisa dihitung.
                     <div className="mt-2 flex flex-wrap items-center gap-2">
                       <Link
                         href="/target"
@@ -288,7 +291,7 @@ export default function OmsetReportCard({ date, unlocked }: { date: string; unlo
                       >
                         <Icon name="target" className="w-4 h-4" /> Isi Target Bulanan sekarang
                       </Link>
-                      <span className="text-[11px] text-amber-200/80">Isi VALUE → Simpan Target → panel ini otomatis terbaca.</span>
+                      <span className="text-[11px] text-amber-200/80">Isi VALUE (+ PRICE POINT supaya Target Qty terhitung) → Simpan Target → panel ini otomatis terbaca.</span>
                     </div>
                   </div>
                 </div>

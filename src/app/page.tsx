@@ -1,14 +1,21 @@
 'use client'
 
 import Link from 'next/link'
-import { useEffect, useState } from 'react'
-import { api, angka, jam, rupiah, tanggalID, Badge, Button, Card, CardHeader, Icon, StatCard, useToast } from '@/components/ui'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { api, angka, jam, rupiah, tanggalID, cx, Badge, Button, Card, CardHeader, Icon, Input, useToast } from '@/components/ui'
 import type { SummaryResponse } from '@/lib/types'
 
 export default function DashboardPage() {
   const [data, setData] = useState<SummaryResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const { toast } = useToast()
+
+  // popover SKU Stock Menipis — posisi fixed mengikuti tile (clamp viewport),
+  // pola sama dgn popover chip ukuran di halaman Stock Real: tutup via Esc / klik di luar / scroll / resize
+  const [lowPop, setLowPop] = useState<{ x: number; y: number; place: 'down' | 'up' } | null>(null)
+  const [lowQuery, setLowQuery] = useState('')
+  const lowBtnRef = useRef<HTMLButtonElement>(null)
+  const lowPopRef = useRef<HTMLDivElement>(null)
 
   const load = () => {
     setLoading(true)
@@ -19,6 +26,58 @@ export default function DashboardPage() {
   }
 
   useEffect(load, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // popover terbuka → Esc / klik di luar / SCROLL / resize menutup (posisi fixed)
+  useEffect(() => {
+    if (!lowPop) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setLowPop(null) }
+    const onDown = (e: globalThis.MouseEvent | TouchEvent) => {
+      const t = e.target as Node
+      if (lowPopRef.current?.contains(t) || lowBtnRef.current?.contains(t)) return
+      setLowPop(null)
+    }
+    const close = () => setLowPop(null)
+    document.addEventListener('keydown', onKey)
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('touchstart', onDown)
+    window.addEventListener('scroll', close, true)
+    window.addEventListener('resize', close)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('touchstart', onDown)
+      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('resize', close)
+    }
+  }, [lowPop])
+
+  /** buka popover SKU menipis — hitung posisi dari tile, clamp supaya tidak keluar viewport */
+  const openLowPop = () => {
+    const el = lowBtnRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    const W = Math.min(360, window.innerWidth - 16)
+    const H = 400 // perkiraan tinggi popover utk menentukan arah buka (bawah/atas)
+    const x = Math.min(Math.max(8, rect.left + rect.width / 2 - W / 2), Math.max(8, window.innerWidth - W - 8))
+    const place: 'down' | 'up' = rect.bottom + H > window.innerHeight - 8 && rect.top - H - 8 > 8 ? 'up' : 'down'
+    setLowPop({ x, y: place === 'down' ? rect.bottom + 8 : rect.top - 8, place })
+  }
+
+  const toggleLowPop = () => {
+    if (lowPop) setLowPop(null)
+    else {
+      setLowQuery('')
+      openLowPop()
+    }
+  }
+
+  // daftar SKU menipis tampil di popover — bisa difilter artikel/ukuran
+  const lowItems = data?.lowStock.items || []
+  const lowFiltered = useMemo(() => {
+    const q = lowQuery.trim().toLowerCase()
+    if (!q) return lowItems
+    return lowItems.filter((i) => i.artikel.toLowerCase().includes(q) || i.sizeLabel.toLowerCase().includes(q))
+  }, [lowItems, lowQuery])
 
   return (
     <div className="space-y-4">
@@ -57,22 +116,180 @@ export default function DashboardPage() {
         </Card>
       )}
 
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-        <StatCard label="Master Artikel" value={data ? angka(data.master.count) : '-'} sub={data?.master.filename || 'belum import'} />
-        <StatCard label="Stock Global (Master)" value={data ? angka(data.master.qty) : '-'} sub="total qty MASTER STOCK" />
-        <StatCard label="Stock Real Pop Up" value={data ? angka(data.stock.qty) : '-'} sub={`${data ? angka(data.stock.rows) : 0} baris artikel+size${data && data.stock.adjust ? ` · adjust ${data.stock.adjust > 0 ? '+' : ''}${angka(data.stock.adjust)}` : ''}`} tone="blue" />
-        <StatCard label="Stock Keluar" value={data ? angka(data.stockOut.qty) : '-'} sub={`${angka(data?.stockOut.todayQty || 0)} pcs hari ini · scan SJ/retur`} tone="amber" />
-        <StatCard
-          label="Total Scan Masuk (patokan)"
-          value={data ? angka(data.stock.masukTotal) : '-'}
-          sub="total barang yang pernah masuk di Stock Real — patokan yang benar, tidak berubah walau catatan scan lama terpotong"
-          tone="green"
-        />
-        <StatCard label="Scan Hari Ini" value={data ? angka(data.scan.todayQty) : '-'} sub={`${angka(data?.scan.todayCount || 0)} kali scan · total pcs hari ini`} />
-        <StatCard label="Netto Produk" value={data ? rupiah(data.sales.omzetProduk) : '-'} sub={`${angka(data?.sales.qtyProduk || 0)} pcs di luar Shopping Bag`} tone="red" />
-        <StatCard label="Netto Shopping Bag" value={data ? rupiah(data.sales.omzetBag) : '-'} sub={`${angka(data?.sales.qtyBag || 0)} pcs Shopping Bag`} tone="amber" />
-        <StatCard label="Dikurangi dari Stock" value={data ? angka(data.sales.appliedQty) : '-'} sub="pcs penjualan yang sudah mengurangi stock" />
-      </div>
+      {/* ===== MAIN PANEL — satu panel glassmorphism ringkasan operasional ===== */}
+      <Card className="relative overflow-hidden">
+        {/* glow dekoratif — di dalam panel (overflow hidden), tidak bikin halaman melebar */}
+        <div aria-hidden className="pointer-events-none absolute -top-24 -right-16 w-72 h-72 rounded-full bg-rose-500/15 blur-3xl" />
+        <div aria-hidden className="pointer-events-none absolute -bottom-28 -left-20 w-80 h-80 rounded-full bg-sky-500/10 blur-3xl" />
+
+        <div className="relative p-4 md:p-5 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-sm font-extrabold text-white">Main Panel Operasional</div>
+              <div className="text-[11px] text-zinc-400 mt-0.5">Stock &amp; penjualan pop up dalam satu panel</div>
+            </div>
+            <Badge tone="blue">{data ? `${angka(data.stock.rows)} baris artikel+size` : 'memuat…'}</Badge>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5">
+            {/* TOTAL STOCK REAL — hero */}
+            <div className="glass-tile rounded-2xl p-4 col-span-2 lg:col-span-2 relative overflow-hidden min-w-0">
+              <div className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-sky-400/80 to-transparent" />
+              <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wide text-sky-200/80">
+                <Icon name="box" className="w-4 h-4" /> Total Stock Real
+              </div>
+              <div className="mt-1.5 text-3xl md:text-4xl font-extrabold text-white tabular-nums leading-none" title="total qty stock real pop up sekarang">
+                {data ? angka(data.stock.qty) : '-'}
+              </div>
+              <div className="text-[11px] text-zinc-400 mt-2">
+                {data ? (
+                  <>
+                    pcs tersisa · adjust {data.stock.adjust > 0 ? '+' : ''}{angka(data.stock.adjust)}
+                    {data.stock.negative > 0 && <span className="text-rose-300"> · {angka(data.stock.negative)} baris minus</span>}
+                  </>
+                ) : (
+                  'pcs tersisa'
+                )}
+              </div>
+            </div>
+
+            {/* TOTAL STOCK MASUK + hari ini */}
+            <div className="glass-tile rounded-2xl p-4 col-span-2 sm:col-span-1 lg:col-span-2 relative overflow-hidden min-w-0">
+              <div className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-emerald-400/80 to-transparent" />
+              <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wide text-emerald-200/80">
+                <Icon name="scan" className="w-4 h-4" /> Total Stock Masuk
+              </div>
+              <div className="mt-1.5 text-2xl md:text-3xl font-extrabold text-white tabular-nums leading-none" title="patokan total barang yang pernah masuk di Stock Real — tidak berubah walau catatan scan lama terpotong">
+                {data ? angka(data.stock.masukTotal) : '-'}
+              </div>
+              <div className="text-[11px] text-zinc-400 mt-2">
+                hari ini <b className="text-emerald-300">+{angka(data?.scan.todayQty || 0)} pcs</b> · {angka(data?.scan.todayCount || 0)} kali scan
+              </div>
+            </div>
+
+            {/* TOTAL STOCK KELUAR + hari ini */}
+            <div className="glass-tile rounded-2xl p-4 col-span-2 sm:col-span-1 lg:col-span-2 relative overflow-hidden min-w-0">
+              <div className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-amber-400/80 to-transparent" />
+              <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wide text-amber-200/80">
+                <Icon name="out" className="w-4 h-4" /> Total Stock Keluar
+              </div>
+              <div className="mt-1.5 text-2xl md:text-3xl font-extrabold text-white tabular-nums leading-none">
+                {data ? angka(data.stockOut.qty) : '-'}
+              </div>
+              <div className="text-[11px] text-zinc-400 mt-2">
+                hari ini <b className="text-amber-300">{angka(data?.stockOut.todayQty || 0)} pcs</b> · scan SJ/retur
+              </div>
+            </div>
+
+            {/* NETTO PRODUK SETTLE & SPBOND — hero */}
+            <div className="glass-tile rounded-2xl p-4 col-span-2 lg:col-span-4 relative overflow-hidden min-w-0">
+              <div className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-rose-400/80 to-transparent" />
+              <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wide text-rose-200/80">
+                <Icon name="cart" className="w-4 h-4" /> Netto Produk Settle &amp; Spbond
+              </div>
+              <div className="mt-1.5 text-2xl md:text-3xl font-extrabold text-white tabular-nums leading-none" title="total netto settle = produk (diluar SPBOND) + shopping bag SPBOND">
+                {data ? rupiah(data.sales.omzetProduk + data.sales.omzetBag) : '-'}
+              </div>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold bg-rose-500/15 text-rose-200 border border-rose-400/30">
+                  Produk {data ? rupiah(data.sales.omzetProduk) : '-'} · {angka(data?.sales.qtyProduk || 0)} pcs
+                </span>
+                <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold bg-amber-500/15 text-amber-200 border border-amber-400/30">
+                  Spbond {data ? rupiah(data.sales.omzetBag) : '-'} · {angka(data?.sales.qtyBag || 0)} pcs
+                </span>
+                <span
+                  className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold bg-white/10 text-zinc-300 border border-white/15"
+                  title="pcs penjualan yang sudah diterapkan & mengurangi stock real"
+                >
+                  {angka(data?.sales.appliedQty || 0)} pcs mengurangi stock
+                </span>
+              </div>
+            </div>
+
+            {/* SKU STOCK MENIPIS — klik tile → popover detail artikel */}
+            <button
+              ref={lowBtnRef}
+              type="button"
+              onClick={toggleLowPop}
+              aria-expanded={!!lowPop}
+              className={cx(
+                'glass-tile glass-hover rounded-2xl p-4 col-span-2 lg:col-span-2 relative overflow-hidden min-w-0 text-left cursor-pointer transition-colors',
+                lowPop && 'border-amber-300/50 bg-amber-500/10',
+              )}
+            >
+              <div className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-amber-400/80 to-transparent" />
+              <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wide text-amber-200/80">
+                <Icon name="warn" className="w-4 h-4" /> SKU Stock Menipis
+                <Icon name={lowPop ? 'x' : 'expand'} className="w-3.5 h-3.5 ml-auto text-zinc-400" />
+              </div>
+              <div className="mt-1.5 text-2xl md:text-3xl font-extrabold text-white tabular-nums leading-none">
+                {data ? angka(data.lowStock.rows) : '-'} <span className="text-sm font-bold text-zinc-400">SKU</span>
+              </div>
+              <div className="text-[11px] text-zinc-400 mt-2">
+                sisa ≤ {data ? data.lowStock.threshold : 3} pcs · klik lihat detail artikel
+                {data && data.lowStock.habis > 0 && <span className="text-rose-300 font-semibold"> · {angka(data.lowStock.habis)} habis</span>}
+              </div>
+            </button>
+          </div>
+        </div>
+      </Card>
+
+      {/* ===== POPOVER DETAIL SKU STOCK MENIPIS ===== */}
+      {lowPop && (
+        <div
+          ref={lowPopRef}
+          role="dialog"
+          aria-label="Detail SKU stock menipis"
+          style={{ left: lowPop.x, top: lowPop.y, width: 'min(360px, calc(100vw - 16px))', transform: lowPop.place === 'up' ? 'translateY(-100%)' : undefined }}
+          className="fixed z-[80] glass rounded-2xl shadow-2xl overflow-hidden"
+        >
+          <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b divider-glass">
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-zinc-100">SKU Stock Menipis{data ? ` · ${angka(data.lowStock.rows)}` : ''}</div>
+              <div className="text-[10px] text-zinc-400 mt-0.5">
+                patokan sama dgn Stock Real: sisa ≤ {data?.lowStock.threshold ?? 3} pcs
+                {data && data.lowStock.truncated ? ` · tampil ${angka(data.lowStock.items.length)} teratas dari ${angka(data.lowStock.rows)}` : ''}
+              </div>
+            </div>
+            <button onClick={() => setLowPop(null)} className="p-1.5 rounded-lg hover:bg-white/10 text-zinc-400 shrink-0" aria-label="Tutup">
+              <Icon name="x" className="w-4 h-4" />
+            </button>
+          </div>
+          {lowItems.length > 8 && (
+            <div className="px-3 pt-2.5">
+              <div className="relative">
+                <Icon name="search" className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-500 pointer-events-none" />
+                <Input value={lowQuery} onChange={(e) => setLowQuery(e.target.value)} placeholder="cari artikel / ukuran…" className="w-full pl-8 pr-2.5 py-1.5 text-xs" />
+              </div>
+            </div>
+          )}
+          <div className="max-h-[260px] overflow-y-auto scrollbar-thin py-1">
+            {lowFiltered.length === 0 ? (
+              <div className="px-3.5 py-4 text-center text-xs text-zinc-400">
+                {lowItems.length === 0 ? 'Tidak ada SKU menipis — stock aman' : 'Tidak ada yang cocok dengan pencarian'}
+              </div>
+            ) : (
+              lowFiltered.map((i) => (
+                <div
+                  key={`${i.artikel}|${i.sizeLabel}`}
+                  className="px-3.5 py-1.5 flex items-center justify-between gap-2 glass-row-hover"
+                  title={`Masuk ${angka(i.masuk)} · Terjual ${angka(i.sold)} · Adjust ${i.adj > 0 ? '+' : ''}${angka(i.adj)}`}
+                >
+                  <div className="min-w-0 truncate">
+                    <span className="font-mono text-xs text-zinc-100">{i.artikel}</span>
+                    <span className="text-zinc-400"> · <span className="text-rose-300">{i.sizeLabel}</span></span>
+                  </div>
+                  {i.qty <= 0 ? <Badge tone="red">HABIS</Badge> : <Badge tone="amber">{angka(i.qty)} pcs</Badge>}
+                </div>
+              ))
+            )}
+          </div>
+          <div className="px-3.5 py-2 border-t divider-glass flex items-center justify-between gap-2">
+            <span className="text-[10px] text-zinc-500">Sisa = Masuk − Terjual − Keluar + Adjust</span>
+            <Link href="/stock"><Button size="sm" variant="secondary">Buka Stock Real</Button></Link>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* Aksi cepat */}

@@ -61,6 +61,31 @@ export async function GET() {
   // tidak terpengaruh batas log scan (log menyimpan entri terakhir saja)
   const stockMasukTotal = vis.reduce((s, v) => s + v.masuk, 0)
 
+  // ---------- SKU STOCK MENIPIS (main panel dashboard → popover detail artikel) ----------
+  // Patokan SAMA dgn halaman Stock Real: sisa ≤ 3 = MENIPIS, sisa ≤ 0 = habis/minus.
+  // Diurut sisa paling rendah duluan; items dipotong maks 300 biar respons tetap ringan
+  // (jumlah penuh tetap di `rows` — detail lengkap ada di halaman Stock Real).
+  const LOW_STOCK_THRESHOLD = 3
+  const LOW_STOCK_MAX_ITEMS = 300
+  const lowRows = vis
+    .filter((v) => v.r.qty <= LOW_STOCK_THRESHOLD)
+    .sort((a, b) => a.r.qty - b.r.qty || a.r.artikel.localeCompare(b.r.artikel) || a.r.sizeLabel.localeCompare(b.r.sizeLabel))
+  const lowStock = {
+    threshold: LOW_STOCK_THRESHOLD,
+    rows: lowRows.length,
+    qty: lowRows.reduce((s, v) => s + v.r.qty, 0),
+    habis: lowRows.filter((v) => v.r.qty <= 0).length,
+    items: lowRows.slice(0, LOW_STOCK_MAX_ITEMS).map((v) => ({
+      artikel: v.r.artikel,
+      sizeLabel: v.r.sizeLabel,
+      qty: v.r.qty,
+      masuk: v.masuk,
+      sold: v.sold,
+      adj: v.adj,
+    })),
+    truncated: lowRows.length > LOW_STOCK_MAX_ITEMS,
+  }
+
   // kode master per artikel — utk panel Scan Terakhir: "137012712 · XL → 137012712HT · XL"
   const kodeByArtikel = new Map<string, string>()
   for (const i of db.master.items) {
@@ -103,6 +128,7 @@ export async function GET() {
       qtyProduk: salesQty - salesQtyBag,
       qtyBag: salesQtyBag,
     },
+    lowStock,
     lastImport: lastImportSummary,
     recentScans: [...db.scanLog].slice(-8).reverse().map((e) => ({ ...e, kode: kodeByArtikel.get(e.artikel) })),
   })

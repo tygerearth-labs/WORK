@@ -641,9 +641,15 @@ export interface OmsetReportResponse {
     nettoTotal: number
     /** netto SPBOND periode (auto dari LPH) */
     bagNetto: number
+    /** target Qty kumulatif 1 → tanggal (periode) */
     targetQty: number
+    /** target Settle kumulatif 1 → tanggal (periode) */
     targetValue: number
+    /** target QTY BULANAN (bulan penuh) — pembanding Acv Qty & baris "Target Qty" di report */
+    targetQtyMonth: number
+    /** ACV QTY = Total Qty periode ÷ TARGET QTY BULANAN × 100 (null = target bulanan 0) */
     acvQty: number | null
+    /** ACV SETTLE = Netto (Settle) periode ÷ TARGET BULANAN × 100 (null = target bulanan 0) */
     acvSettle: number | null
     average: number | null // netto ÷ qty periode
     daysElapsed: number
@@ -665,6 +671,20 @@ export interface SummaryResponse {
   stockOut: { qty: number; count: number; todayQty: number; lastTs?: string }
   scan: { todayQty: number; todayCount: number; lastTs?: string }
   sales: { imports: number; qty: number; omzet: number; pending: number; appliedQty: number; omzetProduk: number; omzetBag: number; qtyProduk: number; qtyBag: number }
+  /** SKU (artikel+size) stock real MENIPIS — patokan sama dgn halaman Stock Real: sisa ≤ threshold (3) */
+  lowStock: {
+    threshold: number
+    /** jumlah SKU (artikel+size) menipis */
+    rows: number
+    /** total pcs dari semua SKU menipis */
+    qty: number
+    /** di antaranya yang sisa 0 / minus (habis) */
+    habis: number
+    /** detail per SKU, urut sisa paling rendah duluan (dipotong maks 300 agar respons ringan) */
+    items: { artikel: string; sizeLabel: string; qty: number; masuk: number; sold: number; adj: number }[]
+    /** true bila items dipotong (lihat lengkap di halaman Stock Real) */
+    truncated: boolean
+  }
   lastImport?: SalesImportSummary
   recentScans: RecentScanEntry[]
 }

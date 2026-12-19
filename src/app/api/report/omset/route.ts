@@ -22,7 +22,9 @@ export const dynamic = 'force-dynamic'
  *                      (current + penjualan setelah tanggal + keluar setelah tanggal − masuk setelah tanggal),
  *                      Stock Akhir = Awal + Masuk − Retur − SJ − Penjualan.
  *  GRAND TOTAL       : kumulatif Visitor/Buy/No Buy tanggal 1 → tanggal report.
- *  REKAP PENJUALAN   : kumulatif 1 → tanggal + target periode + ACV + Average (Netto ÷ Qty)
+ *  REKAP PENJUALAN   : kumulatif 1 → tanggal + TARGET BULANAN (Qty & Settle — bulan penuh dari
+ *                      halaman Target) + ACV vs TARGET BULANAN (Acv Qty = Total Qty ÷ Target Qty
+ *                      bulanan; Acv Settle = Netto/Settle ÷ Target bulanan) + Average (Netto ÷ Qty)
  *                      + Forecast ((Settle ÷ hari berjalan) × jumlah hari bulan).
  */
 export async function GET(req: NextRequest) {
@@ -171,7 +173,11 @@ export async function GET(req: NextRequest) {
 
   const average = period.qty > 0 ? period.netto / period.qty : null
   const forecast = dayN > 0 ? (period.netto / dayN) * dim : 0
+  // TARGET BULANAN (bulan penuh, dari halaman Target) — pembanding baris Target Settle & Acv di report:
+  // eventTarget   = target VALUE bulanan (settle)
+  // eventTargetQty= target QTY bulanan (VALUE ÷ price point)
   const eventTarget = targetMonth.totals.value
+  const eventTargetQty = targetMonth.totals.qty
 
   const res: OmsetReportResponse = {
     date,
@@ -222,10 +228,17 @@ export async function GET(req: NextRequest) {
       netto: period.netto,
       nettoTotal: period.netto + period.bagNetto,
       bagNetto: period.bagNetto,
+      /** target qty kumulatif 1 → tanggal (periode) */
       targetQty: period.targetQty,
+      /** target settle kumulatif 1 → tanggal (periode) */
       targetValue: period.targetValue,
-      acvQty: period.targetQty > 0 ? (period.qty / period.targetQty) * 100 : null,
-      acvSettle: period.targetValue > 0 ? (period.netto / period.targetValue) * 100 : null,
+      /** target QTY BULANAN — baris "Target Qty" di report & pembanding Acv Qty */
+      targetQtyMonth: eventTargetQty,
+      // ACV dihitung vs TARGET BULANAN (bukan target periode):
+      //   Acv Qty    = Total Qty periode ÷ Target Qty bulanan × 100
+      //   Acv Settle = Netto (Settle) periode ÷ Target bulanan × 100
+      acvQty: eventTargetQty > 0 ? (period.qty / eventTargetQty) * 100 : null,
+      acvSettle: eventTarget > 0 ? (period.netto / eventTarget) * 100 : null,
       average,
       daysElapsed: dayN,
       forecast,
