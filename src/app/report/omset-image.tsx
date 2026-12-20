@@ -12,13 +12,15 @@ import type { OmsetReportResponse } from '@/lib/types'
  *  - tanpa library eksternal, aman di smartphone.
  *
  * Layout persis contoh Excel user:
- *  [NAVY] EVENT POP UP ... / PERIODE 1 MEI - 31 MEI 2026 / 7-Dec-2026
+ *  [NAVY] EVENT POP UP ... / PERIODE (event) / 7-Dec-2026
  *  [BIRU]  QTY | BRUTTO | NETTO   (hari ini)
  *  [BIRU]  TARGET TODAY | ACHIEVMENT
- *  [NAVY]  SALES POP UP / GRAND TOTAL 1 MEI 2026 - 07 MEI 2026
- *  [BIRU]  QTY | BRUTTO | NETTO   (kumulatif)
- *  [NAVY]  GRAND TOTAL 1 MEI 2026 - 07 MEI 2026
+ *  [NAVY]  SALES POP UP / GRAND TOTAL (PERIODE PER BULAN — rolling, ganti bulan mulai lagi dari 1)
+ *  [BIRU]  QTY | BRUTTO | NETTO   (kumulatif bulan periode ini)
+ *  [NAVY]  GRAND TOTAL (PERIODE EVENT — dari setting Mulai/Selesai Periode ala Excel di tab Validasi)
  *  [BIRU]  QTY | BRUTTO | NETTO | AVERAGE | TARGET EVENT POP UP | ACHIEVMENT | FORECAST | ACV FORECAST
+ *
+ * Tanpa setting periode → semua mengikuti bulan kalendar (perilaku lama).
  */
 
 const BULAN_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des']
@@ -44,13 +46,30 @@ function buildRows(r: OmsetReportResponse, eventName: string): Row[] {
   const mi = Number(r.month.slice(5, 7))
   const bulan = BULAN_ID[mi - 1] || ''
   const dim = new Date(Number(y), mi, 0).getDate()
-  const grand = `GRAND TOTAL 1 ${bulan} ${y} - ${r.date.slice(8, 10)} ${bulan} ${y}`
-  const p = r.period
-  const acvEvent = p.eventTarget > 0 ? (p.netto / p.eventTarget) * 100 : null
+  // tanggal Indonesia utk label periode: "20 Des 2026"
+  const tglID = (date: string): string => {
+    const [yy, mm, dd] = date.split('-')
+    return `${Number(dd)} ${BULAN_ID[Number(mm) - 1] || mm} ${yy}`
+  }
+  // SECTION TENGAH (di bawah SALES POP UP) = PERIODE PER BULAN — window bulan berjalan:
+  // mulai awal bulan (atau Mulai Periode event bila event mulai di tengah bulan ini) → hari ini.
+  // Bulan habis → window otomatis mulai lagi dari 1 bulan depan (setting ala Excel di tab Validasi).
+  const mp = r.monthPeriod || r.period
+  const periodeBulan = `GRAND TOTAL ${tglID(mp.fromDate)} - ${tglID(mp.toDate)}`
+  // SECTION BAWAH + header PERIODE atas = PERIODE EVENT (Mulai–Selesai Periode);
+  // tanpa setting → bulan kalendar (perilaku lama, identik dengan sebelumnya).
+  const ep = r.eventPeriod
+  const grand = ep ? `GRAND TOTAL ${tglID(ep.fromDate)} - ${tglID(ep.toDate)}` : `GRAND TOTAL 1 ${bulan} ${y} - ${r.date.slice(8, 10)} ${bulan} ${y}`
+  const periodeHeader = ep ? `PERIODE ${tglID(ep.fromDate)} - ${tglID(ep.endDate || ep.toDate)}` : `PERIODE 1 ${bulan} - ${dim} ${bulan} ${y}`
+  // nilai section bawah: periode event bila diset, else periode bulan kalendar
+  const p = ep || r.period
+  const targetEvent = ep ? ep.targetValue : r.period.eventTarget
+  const acvEvent = targetEvent > 0 ? (p.netto / targetEvent) * 100 : null
+  const acvForecast = ep ? ep.acvForecast : r.period.acvForecast
 
   return [
     { kind: 'header', text: eventName },
-    { kind: 'header', text: `PERIODE 1 ${bulan} - ${dim} ${bulan} ${y}` },
+    { kind: 'header', text: periodeHeader },
     { kind: 'header', text: tglLabel(r.date) },
     { kind: 'data', label: 'QTY', value: `${fmtInt(r.day.qty)} Pcs` },
     { kind: 'data', label: 'BRUTTO', value: rp(r.day.bruto) },
@@ -61,11 +80,11 @@ function buildRows(r: OmsetReportResponse, eventName: string): Row[] {
     { kind: 'data', label: 'ACHIEVMENT', value: pct(r.day.acv) },
     { kind: 'gap' },
     { kind: 'header', text: 'SALES POP UP' },
-    { kind: 'header', text: grand },
-    { kind: 'data', label: 'QTY', value: `${fmtInt(p.qty)} Pcs` },
-    { kind: 'data', label: 'BRUTTO', value: rp(p.bruto) },
-    { kind: 'data', label: 'NETTO', value: rp(p.nettoTotal) },
-    { kind: 'data', label: 'NETTO (DILUAR SPBOND)', value: rp(p.netto) },
+    { kind: 'header', text: periodeBulan },
+    { kind: 'data', label: 'QTY', value: `${fmtInt(mp.qty)} Pcs` },
+    { kind: 'data', label: 'BRUTTO', value: rp(mp.bruto) },
+    { kind: 'data', label: 'NETTO', value: rp(mp.nettoTotal) },
+    { kind: 'data', label: 'NETTO (DILUAR SPBOND)', value: rp(mp.netto) },
     { kind: 'gap' },
     { kind: 'header', text: grand },
     { kind: 'data', label: 'QTY', value: `${fmtInt(p.qty)} Pcs` },
@@ -73,10 +92,10 @@ function buildRows(r: OmsetReportResponse, eventName: string): Row[] {
     { kind: 'data', label: 'NETTO', value: rp(p.nettoTotal) },
     { kind: 'data', label: 'NETTO (DILUAR SPBOND)', value: rp(p.netto) },
     { kind: 'data', label: 'AVERAGE', value: rpOrDiv(p.average) },
-    { kind: 'data', label: 'TARGET EVENT POP UP', value: rp(p.eventTarget) },
+    { kind: 'data', label: 'TARGET EVENT POP UP', value: rp(targetEvent) },
     { kind: 'data', label: 'ACHIEVMENT', value: pct(acvEvent) },
     { kind: 'data', label: 'FORECAST', value: rp(p.forecast) },
-    { kind: 'data', label: 'ACV FORECAST', value: pct(p.acvForecast) },
+    { kind: 'data', label: 'ACV FORECAST', value: pct(acvForecast) },
   ]
 }
 

@@ -657,6 +657,48 @@ export interface OmsetReportResponse {
     eventTarget: number // target bulan penuh
     acvForecast: number | null
   }
+  /** PERIODE PER BULAN (section tengah Panel Report Gambar, di bawah "SALES POP UP") — window
+   *  bulan berjalan: mulai awal bulan kalendar (atau tanggal MULAI PERIODE event bila event mulai
+   *  di tengah bulan ini) → tanggal report. Bulan berganti → window OTOMATIS mulai lagi dari 1
+   *  (Desember habis → periode Januari dimulai lagi dari awal). */
+  monthPeriod: {
+    fromDate: string
+    toDate: string
+    qty: number
+    bruto: number
+    netto: number // diluar SPBOND
+    /** netto TOTAL bulan periode ini (produk + SPBOND) */
+    nettoTotal: number
+    bagNetto: number
+    average: number | null
+  }
+  /** PERIODE EVENT (setting Mulai/Selesai Periode ala Excel di tab Validasi) — hanya ada bila
+   *  user mengisinya. Dipakai header PERIODE atas & GRAND TOTAL bawah Panel Report Gambar:
+   *  kumulatif mulai periode → hari ini + target (Σ target harian dalam window) + forecast
+   *  ke akhir periode event. Tanpa setting = undefined (image pakai `period` bulan kalendar). */
+  eventPeriod?: {
+    fromDate: string
+    /** tanggal report (dibatasi Selesai Periode bila lewat) */
+    toDate: string
+    /** Selesai Periode yang diset user ('' bila kosong — header pakai toDate) */
+    endDate: string
+    /** hari berjalan event (fromDate → toDate, inklusif) */
+    daysElapsed: number
+    /** total hari event (ke Selesai Periode / akhir bulan) — pembanding FORECAST */
+    daysTotal: number
+    qty: number
+    bruto: number
+    netto: number // diluar SPBOND
+    nettoTotal: number
+    bagNetto: number
+    average: number | null
+    /** Σ target harian (halaman Target) dalam window event — baris "TARGET EVENT POP UP" */
+    targetValue: number
+    targetQty: number
+    acv: number | null
+    forecast: number // (netto ÷ hari berjalan event) × total hari event
+    acvForecast: number | null
+  }
 }
 
 /** Scan terakhir (dashboard) + kode master hasil lookup artikel (mis. 137012712 → 137012712HT) */

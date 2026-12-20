@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { ensureDB, dayBangkok } from '@/lib/store'
-import { buildTargetMonth } from '@/lib/target'
+import { buildTargetMonth, dayNameOf } from '@/lib/target'
 import type { OmsetReportResponse } from '@/lib/types'
 
 export const dynamic = 'force-dynamic'
@@ -26,6 +26,14 @@ export const dynamic = 'force-dynamic'
  *                      halaman Target) + ACV vs TARGET BULANAN (Acv Qty = Total Qty ÷ Target Qty
  *                      bulanan; Acv Settle = Netto/Settle ÷ Target bulanan) + Average (Netto ÷ Qty)
  *                      + Forecast ((Settle ÷ hari berjalan) × jumlah hari bulan).
+ *
+ * SETTING PERIODE (ala Excel, dari tab Validasi — query opsional):
+ *  from & to  = Mulai/Selesai Periode event → window periode per bulan (SALES POP UP) &
+ *               window event (GRAND TOTAL bawah) mengikuti tanggal event, bukan bulan kalendar.
+ *  target     = Target Periode (Rp) → TARGET EVENT POP UP = nilai ini; TARGET TODAY =
+ *               distribusi rasio hari (SENIN..MINGGU) dengan penyebut jumlah kemunculan hari
+ *               DALAM window event (Σ target harian event = target periode); ACHIEVMENT,
+ *               FORECAST & ACV ikut target periode. Tanpa setting → target bulan kalendar.
  */
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams
@@ -179,6 +187,136 @@ export async function GET(req: NextRequest) {
   const eventTarget = targetMonth.totals.value
   const eventTargetQty = targetMonth.totals.qty
 
+  // ---------- PERIODE (setting Panel Report Gambar — ala Excel di tab Validasi) ----------
+  // from/to = Mulai/Selesai Periode event, target = Target Periode (Rp) — semua query opsional.
+  // Pop up sering mulai bukan tanggal 1 — dengan setting ini window periode & TARGET mengikuti
+  // tanggal event, bukan bulan kalendar. Tanpa setting: perilaku lama (bulan kalendar).
+  const fromQ = String(sp.get('from') || '').slice(0, 10)
+  const toQ = String(sp.get('to') || '').slice(0, 10)
+  const targetQ = Number(sp.get('target') || 0)
+  const okDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s)
+  const hasPeriodSetting = okDate(fromQ) || okDate(toQ)
+  const monthFirst = `${month}-01`
+  const monthLast = `${month}-${String(dim).padStart(2, '0')}`
+
+  // cache target per bulan (window event bisa lintas bulan)
+  const targetCache = new Map<string, ReturnType<typeof buildTargetMonth>>()
+  const targetOfMonth = (m: string) => {
+    let t = targetCache.get(m)
+    if (!t) {
+      t = buildTargetMonth(db, m)
+      targetCache.set(m, t)
+    }
+    return t
+  }
+
+  /** Σ penjualan (diluar & SPBOND dipisah) + target harian dari tanggal a → b (inklusif, lintas bulan) */
+  const sumRange = (a: string, b: string) => {
+    const out = { qty: 0, bruto: 0, bagBruto: 0, netto: 0, bagNetto: 0, targetQty: 0, targetValue: 0, days: 0 }
+    if (b < a) return out
+    const [ay, am, ad] = a.split('-').map(Number)
+    const [by, bm, bd] = b.split('-').map(Number)
+    let cur = Date.UTC(ay, am - 1, ad)
+    const end = Date.UTC(by, bm - 1, bd)
+    while (cur <= end) {
+      const d = new Date(cur).toISOString().slice(0, 10)
+      const x = aggByDate.get(d)
+      if (x) {
+        out.qty += x.qty - x.bagQty
+        out.bruto += x.bruto
+        out.bagBruto += x.bagBruto || 0
+        out.netto += x.netto - x.bagNetto
+        out.bagNetto += x.bagNetto || 0
+      }
+      const td = targetOfMonth(d.slice(0, 7)).days.find((t) => t.date === d)
+      if (td) {
+        out.targetQty += td.qty
+        out.targetValue += td.value
+      }
+      out.days += 1
+      cur += 86400000
+    }
+    return out
+  }
+  const daysInclusive = (a: string, b: string) => {
+    const [ay, am, ad] = a.split('-').map(Number)
+    const [by, bm, bd] = b.split('-').map(Number)
+    return Math.max(1, Math.round((Date.UTC(by, bm - 1, bd) - Date.UTC(ay, am - 1, ad)) / 86400000) + 1)
+  }
+
+  // WINDOW PER BULAN (section SALES POP UP di gambar): mulai dari awal bulan kalendar —
+  // KECUALI event mulai di tengah bulan ini (pakai Mulai Periode) — s/d tanggal report
+  // (dibatasi Selesai Periode). Bulan berganti → window OTOMATIS mulai lagi dari 1
+  // (Desember habis → periode Januari dimulai lagi dari awal bulan).
+  const mpFrom = okDate(fromQ) && fromQ > monthFirst ? fromQ : monthFirst
+  const mpTo = okDate(toQ) && toQ < date ? toQ : date
+  const mp = sumRange(mpFrom > mpTo ? mpTo : mpFrom, mpTo) // event belum mulai / sudah selesai di bulan ini → window kosong (0)
+
+  // WINDOW EVENT (header PERIODE + GRAND TOTAL bawah): Mulai Periode → tanggal report (≤ Selesai)
+  const evFrom = okDate(fromQ) ? fromQ : monthFirst
+  const evTo = okDate(toQ) && toQ < date ? toQ : date
+  const ev = sumRange(evFrom > evTo ? evTo : evFrom, evTo)
+  // window penuh event (utk distribusi target & FORECAST): Mulai → Selesai Periode;
+  // tanpa Selesai = s/d akhir bulan kalendar
+  const evWinEnd = okDate(toQ) ? (toQ < evFrom ? evFrom : toQ) : monthLast
+  const evWinStart = evFrom > evWinEnd ? evWinEnd : evFrom
+  const evDaysTotal = daysInclusive(evWinStart, evWinEnd)
+  const evAverage = ev.qty > 0 ? ev.netto / ev.qty : null
+  const evForecast = ev.days > 0 ? (ev.netto / ev.days) * evDaysTotal : 0
+
+  // TARGET PERIODE (ala Excel) — target diisi langsung utk window event. TARGET TODAY &
+  // distribusinya mengikuti rasio hari (SENIN..MINGGU) dari config halaman Target, penyebut =
+  // jumlah kemunculan hari itu DALAM WINDOW EVENT → Σ target harian seluruh event = target periode.
+  const evTargetOverride = hasPeriodSetting && Number.isFinite(targetQ) && targetQ > 0 ? Math.round(targetQ) : 0
+  let dayTargetOf: ((d: string) => number) | null = null
+  if (evTargetOverride > 0) {
+    const occ: Record<string, number> = {}
+    {
+      const [sy, sm, sd] = evWinStart.split('-').map(Number)
+      const [ey, em, ed] = evWinEnd.split('-').map(Number)
+      let cur = Date.UTC(sy, sm - 1, sd)
+      const end = Date.UTC(ey, em - 1, ed)
+      while (cur <= end) {
+        const dn = dayNameOf(new Date(cur).toISOString().slice(0, 10))
+        occ[dn] = (occ[dn] || 0) + 1
+        cur += 86400000
+      }
+    }
+    dayTargetOf = (d: string): number => {
+      const ratios = targetOfMonth(d.slice(0, 7)).config.ratios || {}
+      const ratio = Number(ratios[dayNameOf(d)]) || 0
+      return (evTargetOverride * (ratio / 100)) / (occ[dayNameOf(d)] || 1)
+    }
+  }
+
+  // TARGET EVENT efektif: Target Periode bila diisi, else Σ target harian bulanan dalam window
+  const evEffTarget = evTargetOverride > 0 ? evTargetOverride : ev.targetValue
+  const ppEv = targetMonth.config.pricePoint > 0 ? targetMonth.config.pricePoint : ev.qty > 0 ? ev.netto / ev.qty : 0
+  const eventPeriod: OmsetReportResponse['eventPeriod'] = hasPeriodSetting
+    ? {
+        fromDate: evFrom > evTo ? evTo : evFrom,
+        toDate: evTo,
+        endDate: okDate(toQ) ? toQ : '',
+        daysElapsed: ev.days,
+        daysTotal: evDaysTotal,
+        qty: ev.qty,
+        bruto: ev.bruto - ev.bagBruto,
+        netto: ev.netto,
+        nettoTotal: ev.netto + ev.bagNetto,
+        bagNetto: ev.bagNetto,
+        average: evAverage,
+        targetValue: evEffTarget,
+        targetQty: evTargetOverride > 0 ? (ppEv > 0 ? evTargetOverride / ppEv : 0) : ev.targetQty,
+        acv: evEffTarget > 0 ? (ev.netto / evEffTarget) * 100 : null,
+        forecast: evForecast,
+        acvForecast: evEffTarget > 0 ? (evForecast / evEffTarget) * 100 : null,
+      }
+    : undefined
+
+  // TARGET TODAY ikut periode event bila setting target periode aktif & tanggal report di window
+  const dayTVal = dayTargetOf && date >= evWinStart && date <= evWinEnd ? dayTargetOf(date) : targetValue
+  const dayAcv = dayTVal > 0 ? (dayNetto / dayTVal) * 100 : null
+
   const res: OmsetReportResponse = {
     date,
     month,
@@ -198,9 +336,11 @@ export async function GET(req: NextRequest) {
       netto: dayNetto,
       nettoTotal: totalNetto,
       bagNetto: bagNettoEff,
-      targetValue,
+      /** TARGET TODAY — target periode event (distribusi rasio hari dalam window event) bila
+       *  setting target periode aktif & tanggal di window; else target harian bulan kalendar */
+      targetValue: dayTVal,
       targetQty: targetQtyDay,
-      acv: targetValue > 0 ? (dayNetto / targetValue) * 100 : null,
+      acv: dayAcv,
       debit: dayAgg.debit,
       qris: dayAgg.qris,
       tunai: dayAgg.tunai,
@@ -245,6 +385,17 @@ export async function GET(req: NextRequest) {
       eventTarget,
       acvForecast: eventTarget > 0 ? (forecast / eventTarget) * 100 : null,
     },
+    monthPeriod: {
+      fromDate: mpFrom > mpTo ? mpTo : mpFrom,
+      toDate: mpTo,
+      qty: mp.qty,
+      bruto: mp.bruto - mp.bagBruto,
+      netto: mp.netto,
+      nettoTotal: mp.netto + mp.bagNetto,
+      bagNetto: mp.bagNetto,
+      average: mp.qty > 0 ? mp.netto / mp.qty : null,
+    },
+    eventPeriod,
   }
   return NextResponse.json(res)
 }
