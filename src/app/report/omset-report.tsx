@@ -18,9 +18,8 @@ import type { OmsetReportResponse } from '@/lib/types'
  */
 
 const EVENT_KEY = 'wn_omset_event_name'
-const PERIOD_START_KEY = 'wn_omset_period_start'
-const PERIOD_END_KEY = 'wn_omset_period_end'
-const PERIOD_TARGET_KEY = 'wn_omset_period_target'
+// Setting PERIODE EVENT (Mulai/Selesai/Target Periode) pindah ke halaman Target → DB
+// (db.targetPeriod) — sinkron semua perangkat. Key localStorage lama tidak dipakai lagi.
 const DEFAULT_EVENT = 'EVENT POP UP LIPPO FS PALANGKARAYA'
 
 const BULAN_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -169,61 +168,35 @@ export default function OmsetReportCard({ date, unlocked }: { date: string; unlo
   const [data, setData] = useState<OmsetReportResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [eventName, setEventName] = useState(DEFAULT_EVENT)
-  // setting PERIODE Panel Report Gambar (ala Excel) — start periode pop up sering beda-beda
-  const [pStart, setPStart] = useState('')
-  const [pEnd, setPEnd] = useState('')
-  const [pTarget, setPTarget] = useState('')
   const [katalog, setKatalog] = useState('0')
   const [savingKatalog, setSavingKatalog] = useState(false)
   const [copied, setCopied] = useState(false)
   const taRef = useRef<HTMLTextAreaElement>(null)
   const { toast } = useToast()
 
-  // nama event & periode — bisa diubah, tersimpan di perangkat ini
+  // nama event — bisa diubah, tersimpan di perangkat ini (setting PERIODE EVENT pindah ke
+  // halaman Target → DB, sinkron semua perangkat; report tinggal baca respons API)
   useEffect(() => {
     try {
       const v = localStorage.getItem(EVENT_KEY)
       if (v) setEventName(v)
-      setPStart(localStorage.getItem(PERIOD_START_KEY) || '')
-      setPEnd(localStorage.getItem(PERIOD_END_KEY) || '')
-      setPTarget(localStorage.getItem(PERIOD_TARGET_KEY) || '')
     } catch { /* abaikan */ }
   }, [])
   const changeEventName = useCallback((v: string) => {
     setEventName(v)
     try { localStorage.setItem(EVENT_KEY, v) } catch { /* abaikan */ }
   }, [])
-  const changePeriod = useCallback((kind: 'start' | 'end', v: string) => {
-    if (kind === 'start') setPStart(v)
-    else setPEnd(v)
-    try {
-      const key = kind === 'start' ? PERIOD_START_KEY : PERIOD_END_KEY
-      if (v) localStorage.setItem(key, v)
-      else localStorage.removeItem(key)
-    } catch { /* abaikan */ }
-  }, [])
-  const changePeriodTarget = useCallback((v: string) => {
-    setPTarget(v)
-    try {
-      if (v) localStorage.setItem(PERIOD_TARGET_KEY, v)
-      else localStorage.removeItem(PERIOD_TARGET_KEY)
-    } catch { /* abaikan */ }
-  }, [])
 
   const load = useCallback((d: string) => {
     setLoading(true)
-    const q = new URLSearchParams({ date: d })
-    if (pStart) q.set('from', pStart)
-    if (pEnd) q.set('to', pEnd)
-    if (Math.round(Number(pTarget) || 0) > 0) q.set('target', String(Math.round(Number(pTarget) || 0)))
-    api<OmsetReportResponse>(`/api/report/omset?${q}`)
+    api<OmsetReportResponse>(`/api/report/omset?date=${d}`)
       .then((r) => {
         setData(r)
         setKatalog(String(r.day.katalog || 0))
       })
       .catch((e) => toast(e.message, 'err'))
       .finally(() => setLoading(false))
-  }, [toast, pStart, pEnd, pTarget])
+  }, [toast])
 
   useEffect(() => { if (date) load(date) }, [date, load]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -336,7 +309,7 @@ export default function OmsetReportCard({ date, unlocked }: { date: string; unlo
                     {data.eventPeriod ? (
                       <>
                         <b>Target Periode belum diisi (Rp 0).</b>
-                        {' '}Isi <b>Target Periode</b> di kotak setting periode (di bawah, dekat Panel Report Gambar) supaya <b>Target Today</b>, <b>Achievment</b>, <b>Target Event Pop Up</b>, <b>Acv Forecast</b> dan <b>Forecast</b> terbaca sesuai periode event.
+                        {' '}Isi <b>Target Periode</b> di kartu PERIODE EVENT halaman Target supaya <b>Target Today</b>, <b>Achievment</b>, <b>Target Event Pop Up</b>, <b>Acv Forecast</b> dan <b>Forecast</b> terbaca sesuai periode event.
                       </>
                     ) : (
                       <>
@@ -373,7 +346,7 @@ export default function OmsetReportCard({ date, unlocked }: { date: string; unlo
                 </div>
               </div>
 
-              {/* sales pop up — PERIODE PER BULAN (window bulan berjalan; setting Mulai/Selesai Periode di bawah) */}
+              {/* sales pop up — PERIODE PER BULAN (window bulan berjalan; setting Mulai/Selesai Periode di halaman Target) */}
               <div>
                 <div className="text-[10px] font-bold uppercase tracking-wide text-zinc-400 mb-1.5">
                   Sales Pop Up — {data.monthPeriod ? rangeLabel(data.monthPeriod.fromDate, data.monthPeriod.toDate) : periodeLabel(data.date)}
@@ -432,49 +405,44 @@ export default function OmsetReportCard({ date, unlocked }: { date: string; unlo
             </div>
           </div>
 
-          {/* ===== PERIODE PANEL REPORT GAMBAR (ala Excel) =====
-              Pop up sering mulai bukan tanggal 1 — atur Mulai/Selesai Periode di sini.
-              Section SALES POP UP di gambar = periode per bulan (bulan habis → otomatis mulai lagi
-              dari 1 bulan depan); GRAND TOTAL bawah = kumulatif periode event. */}
+          {/* ===== PERIODE EVENT — SETTING DI HALAMAN TARGET (DB, sinkron semua perangkat) =====
+              Pop up sering mulai bukan tanggal 1 — Mulai/Selesai/Target Periode diatur di halaman
+              Target. Section SALES POP UP di gambar = periode per bulan (bulan habis → otomatis
+              mulai lagi dari 1 bulan depan); GRAND TOTAL bawah = kumulatif periode event. */}
           <div className="rounded-xl bg-white/5 border border-white/12 p-3 space-y-2">
-            <div className="flex flex-wrap items-end gap-3">
-              <div>
-                <label className="text-[10px] font-bold uppercase text-zinc-400 block mb-1">Mulai Periode</label>
-                <Input type="date" value={pStart} onChange={(e) => changePeriod('start', e.target.value)} className="w-40" />
+            {data.eventPeriod ? (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
+                <span className="text-zinc-200">
+                  <b className="text-emerald-300">Periode event aktif:</b>{' '}
+                  {rangeLabel(data.eventPeriod.startDate, data.eventPeriod.endDate || data.eventPeriod.toDate)}
+                  {data.eventPeriod.endDate ? ` · ${data.eventPeriod.daysTotal} hari` : ' · s/d akhir bulan (Selesai Periode kosong)'}
+                  {' '}· Target <b>{rp(data.eventPeriod.targetValue)}</b>
+                </span>
+                <Link
+                  href="/target"
+                  className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold bg-sky-400/15 border border-sky-300/40 text-sky-100 hover:bg-sky-400/25"
+                >
+                  <Icon name="target" className="w-4 h-4" /> Atur di halaman Target
+                </Link>
               </div>
-              <div>
-                <label className="text-[10px] font-bold uppercase text-zinc-400 block mb-1">Selesai Periode</label>
-                <Input type="date" value={pEnd} onChange={(e) => changePeriod('end', e.target.value)} className="w-40" />
+            ) : (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
+                <span className="text-zinc-300">
+                  Belum ada setting periode event — report mengikuti <b>bulan kalendar</b> (1 → akhir bulan).
+                </span>
+                <Link
+                  href="/target"
+                  className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold bg-sky-400/15 border border-sky-300/40 text-sky-100 hover:bg-sky-400/25"
+                >
+                  <Icon name="target" className="w-4 h-4" /> Set periode di halaman Target
+                </Link>
               </div>
-              <div>
-                <label className="text-[10px] font-bold uppercase text-zinc-400 block mb-1">Target Periode (Rp)</label>
-                <Input
-                  type="number"
-                  min={0}
-                  value={pTarget}
-                  onChange={(e) => changePeriodTarget(e.target.value)}
-                  placeholder="mis. 130000000"
-                  className="w-44 text-right"
-                />
-              </div>
-              {(pStart || pEnd || pTarget) && (
-                <Button size="sm" variant="secondary" onClick={() => { changePeriod('start', ''); changePeriod('end', ''); changePeriodTarget('') }}>
-                  Reset
-                </Button>
-              )}
-              {pStart && pEnd && pEnd < pStart && (
-                <span className="text-[11px] text-amber-300 pb-1.5">Selesai lebih awal dari Mulai — dicek ulang ya</span>
-              )}
-              {pTarget && Math.round(Number(pTarget) || 0) > 0 && !pStart && (
-                <span className="text-[11px] text-amber-300 pb-1.5">Target Periode butuh Mulai Periode dulu ya</span>
-              )}
-            </div>
+            )}
             <div className="text-[11px] text-zinc-400 leading-5">
-              Setting periode <b className="text-zinc-200">Panel Report Gambar</b> (ala Excel — isi tanggalnya langsung), karena start periode pop up bisa beda-beda.
               Section <b className="text-zinc-200">SALES POP UP</b> = <b className="text-zinc-200">periode per bulan</b> — bulan habis otomatis mulai lagi dari tanggal 1 bulan depan;
               <b className="text-zinc-200">GRAND TOTAL</b> bawah = kumulatif periode event (Mulai → hari ini) + target &amp; forecast ke Selesai Periode.
-              <b className="text-zinc-200">Target Periode</b> = target utk SELURUH periode event: <b>Target Today</b> disebar pakai rasio hari (Senin–Minggu dari halaman Target) dengan penyebut jumlah hari itu dalam periode — total tepat = Target Periode.
-              Kosongkan = ikut bulan kalendar (1 → akhir bulan). Setting tersimpan di perangkat ini.
+              <b className="text-zinc-200">Target Periode</b> = target utk SELURUH periode event: <b>Target Today</b> disebar pakai rasio hari (Senin–Minggu) dengan penyebut jumlah hari itu dalam periode — total tepat = Target Periode.
+              Setting tersimpan di DB (halaman Target) — <b className="text-zinc-200">sinkron semua perangkat</b>.
             </div>
           </div>
 

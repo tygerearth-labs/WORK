@@ -27,10 +27,11 @@ export const dynamic = 'force-dynamic'
  *                      bulanan; Acv Settle = Netto/Settle ÷ Target bulanan) + Average (Netto ÷ Qty)
  *                      + Forecast ((Settle ÷ hari berjalan) × jumlah hari bulan).
  *
- * SETTING PERIODE (ala Excel, dari tab Validasi — query opsional):
- *  from & to  = Mulai/Selesai Periode event → window periode per bulan (SALES POP UP) &
+ * SETTING PERIODE EVENT (ala Excel — diset di HALAMAN TARGET, tersimpan di DB → sinkron
+ * semua perangkat; tidak lewat query param lagi):
+ *  startDate & endDate = Mulai/Selesai Periode event → window periode per bulan (SALES POP UP) &
  *               window event (GRAND TOTAL bawah) mengikuti tanggal event, bukan bulan kalendar.
- *  target     = Target Periode (Rp) → TARGET EVENT POP UP = nilai ini; TARGET TODAY =
+ *  targetValue = Target Periode (Rp) → TARGET EVENT POP UP = nilai ini; TARGET TODAY =
  *               distribusi rasio hari (SENIN..MINGGU) dengan penyebut jumlah kemunculan hari
  *               DALAM window event (Σ target harian event = target periode); ACHIEVMENT,
  *               FORECAST & ACV ikut target periode. Tanpa setting → target bulan kalendar.
@@ -187,15 +188,15 @@ export async function GET(req: NextRequest) {
   const eventTarget = targetMonth.totals.value
   const eventTargetQty = targetMonth.totals.qty
 
-  // ---------- PERIODE (setting Panel Report Gambar — ala Excel di tab Validasi) ----------
-  // from/to = Mulai/Selesai Periode event, target = Target Periode (Rp) — semua query opsional.
+  // ---------- PERIODE EVENT (setting di HALAMAN TARGET → DB, sinkron semua perangkat) ----------
   // Pop up sering mulai bukan tanggal 1 — dengan setting ini window periode & TARGET mengikuti
   // tanggal event, bukan bulan kalendar. Tanpa setting: perilaku lama (bulan kalendar).
-  const fromQ = String(sp.get('from') || '').slice(0, 10)
-  const toQ = String(sp.get('to') || '').slice(0, 10)
-  const targetQ = Number(sp.get('target') || 0)
+  const tp = db.targetPeriod
   const okDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s)
-  const hasPeriodSetting = okDate(fromQ) || okDate(toQ)
+  const fromQ = tp && okDate(tp.startDate) ? tp.startDate : ''
+  const toQ = tp && okDate(tp.endDate) ? tp.endDate : ''
+  const targetQ = tp ? Number(tp.targetValue) || 0 : 0
+  const hasPeriodSetting = !!fromQ || !!toQ
   const monthFirst = `${month}-01`
   const monthLast = `${month}-${String(dim).padStart(2, '0')}`
 
@@ -294,6 +295,7 @@ export async function GET(req: NextRequest) {
   const ppEv = targetMonth.config.pricePoint > 0 ? targetMonth.config.pricePoint : ev.qty > 0 ? ev.netto / ev.qty : 0
   const eventPeriod: OmsetReportResponse['eventPeriod'] = hasPeriodSetting
     ? {
+        startDate: fromQ,
         fromDate: evFrom > evTo ? evTo : evFrom,
         toDate: evTo,
         endDate: okDate(toQ) ? toQ : '',

@@ -303,6 +303,10 @@ export interface DB {
   salesImports: SalesImport[]
   daily: Record<string, DailyInput>
   target: Record<string, TargetConfig> // key bulan "YYYY-MM" → setting target (halaman Target)
+  /** SETTING PERIODE EVENT (diset di halaman Target, sinkron semua perangkat) — dipakai
+   *  Panel Report Gambar & distribusi TARGET TODAY. startDate kosong = tidak aktif
+   *  (report ikut bulan kalendar). */
+  targetPeriod?: TargetPeriodSetting
 }
 
 /** Satu baris KARTU STOCK BMC.XLSX */
@@ -672,11 +676,15 @@ export interface OmsetReportResponse {
     bagNetto: number
     average: number | null
   }
-  /** PERIODE EVENT (setting Mulai/Selesai Periode ala Excel di tab Validasi) — hanya ada bila
-   *  user mengisinya. Dipakai header PERIODE atas & GRAND TOTAL bawah Panel Report Gambar:
-   *  kumulatif mulai periode → hari ini + target (Σ target harian dalam window) + forecast
-   *  ke akhir periode event. Tanpa setting = undefined (image pakai `period` bulan kalendar). */
+  /** PERIODE EVENT (setting di halaman Target → DB, sinkron semua perangkat) — hanya ada bila
+   *  Mulai Periode diisi. Dipakai header PERIODE atas & GRAND TOTAL bawah Panel Report Gambar:
+   *  kumulatif mulai periode → hari ini + TARGET PERIODE (nilai yang diset, distribusi rasio
+   *  hari dalam window event) + forecast ke akhir periode event. Tanpa setting = undefined
+   *  (image pakai `period` bulan kalendar). */
   eventPeriod?: {
+    /** Mulai Periode yang diset user (raw — bisa sebelum bulan report) */
+    startDate: string
+    /** Mulai Periode efektif utk window bulan report (≥ awal bulan report) */
     fromDate: string
     /** tanggal report (dibatasi Selesai Periode bila lewat) */
     toDate: string
@@ -692,7 +700,8 @@ export interface OmsetReportResponse {
     nettoTotal: number
     bagNetto: number
     average: number | null
-    /** Σ target harian (halaman Target) dalam window event — baris "TARGET EVENT POP UP" */
+    /** TARGET PERIODE (nilai yang diset di halaman Target) — baris "TARGET EVENT POP UP".
+     *  Bila Target Periode kosong = fallback Σ target harian bulanan dalam window event. */
     targetValue: number
     targetQty: number
     acv: number | null
@@ -831,6 +840,46 @@ export interface TargetMonthResponse {
   days: TargetDay[]
   weeks: TargetWeek[]
   autoPricePoint: number // price point otomatis dari data bulan (netto ÷ qty) — saran
+  totals: {
+    value: number
+    qty: number
+    salesQty: number
+    salesNetto: number
+    ou: number
+    acv: number
+    sisa: number
+    pricePoint: number
+    daysData: number
+  }
+}
+
+/** SETTING PERIODE EVENT — disimpan di DB (db.targetPeriod) sehingga SINKRON semua perangkat.
+ *  Diset di halaman Target (kartu PERIODE EVENT), dipakai Report Omset / Panel Report Gambar:
+ *  window event, TARGET TODAY, TARGET EVENT POP UP, FORECAST & ACV ikut periode ini. */
+export interface TargetPeriodSetting {
+  /** Mulai Periode — YYYY-MM-DD; kosong = tidak aktif (report ikut bulan kalendar) */
+  startDate: string
+  /** Selesai Periode — YYYY-MM-DD; kosong = otomatis s/d akhir bulan Mulai Periode */
+  endDate: string
+  /** Target Periode (Rp) utk SELURUH event; 0 = fallback Σ target harian bulanan dalam window */
+  targetValue: number
+  updatedAt?: string
+}
+
+/** GET /api/target-period — setting periode event + breakdown target periode (tab Periode Event).
+ *  Kolom hari sama dgn breakdown bulanan (TargetDay); distribusi harian = TARGET PERIODE ×
+ *  (rasio hari ÷ 100) ÷ jumlah kemunculan hari itu DALAM PERIODE → Σ seluruh periode = target. */
+export interface TargetPeriodResponse {
+  setting: TargetPeriodSetting
+  /** window penuh event: Mulai Periode → Selesai Periode (atau akhir bulan Mulai bila kosong) */
+  from: string
+  to: string
+  days: TargetDay[] // day = urutan hari dalam periode (1..N)
+  weeks: TargetWeek[] // week = urutan minggu (Monday-start) dalam periode
+  targetValue: number // target efektif yang dipakai (periode, atau fallback Σ bulanan)
+  targetSource: 'periode' | 'bulanan' // dari mana target harian berasal
+  pricePoint: number // price point efektif utk QTY (config bulan Mulai, atau otomatis)
+  autoPricePoint: number // price point otomatis dari penjualan dalam periode
   totals: {
     value: number
     qty: number

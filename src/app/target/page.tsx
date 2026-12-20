@@ -3,7 +3,7 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
 import { api, angka, cx, rupiah, tanggalID, Badge, Button, Card, CardHeader, Icon, Input, useToast } from '@/components/ui'
 import LogoLoader from '@/components/logo-loader'
-import type { TargetConfig, TargetMonthResponse, TargetWeek } from '@/lib/types'
+import type { TargetConfig, TargetMonthResponse, TargetPeriodResponse, TargetPeriodSetting, TargetWeek } from '@/lib/types'
 import { DAY_ORDER, DEFAULT_RATIOS } from '@/lib/target'
 import { BULAN, StatCardMini, todayBangkokClient } from '@/app/report/report-ui'
 
@@ -81,7 +81,113 @@ function WeekBand({ w, kumEnd }: { w: TargetWeek; kumEnd: number }) {
   )
 }
 
-type Tab = 'setting' | 'breakdown'
+type Tab = 'setting' | 'breakdown' | 'periode'
+
+/** Tabel breakdown TARGET PERIODE EVENT — kolom sama dgn breakdown bulanan; discount read-only
+ *  (discount per tanggal diubah di tab Breakdown bulan kalendar). Week = Monday-start urut
+ *  dari awal periode (bisa lintas bulan). */
+function PeriodeBreakdown({ p }: { p: TargetPeriodResponse }) {
+  const t = p.totals
+  return (
+    <>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+        <StatCardMini label="TARGET PERIODE" value={rupiah(p.targetValue)} tone="red" />
+        <StatCardMini label="SALES PERIODE" value={rupiah(t.salesNetto)} tone="red" />
+        <StatCardMini label="ACV PERIODE" value={fmtPct(t.acv)} tone={t.acv >= 100 ? 'green' : t.acv >= 80 ? 'amber' : 'red'} />
+        <StatCardMini label="SISA TARGET" value={rupiah(Math.max(0, Math.round(t.sisa)))} tone={t.sisa > 0 ? 'amber' : 'green'} />
+      </div>
+      <Card>
+        <CardHeader
+          title={`Breakdown Periode Event — ${tanggalID(p.from).slice(0, 6)} → ${tanggalID(p.to).slice(0, 6)} (${p.days.length} hari)`}
+          desc={
+            p.targetSource === 'periode'
+              ? `Target harian = TARGET PERIODE × rasio hari ÷ jumlah kemunculan hari itu DALAM periode (Σ = Target Periode). QTY = value ÷ price point ${rupiah(t.pricePoint)}.`
+              : 'TARGET PERIODE kosong — fallback: nilai harian dari target BULANAN bulan kalendar tiap tanggal. Isi Target Periode di kartu Periode Event utk sesuai periode.'
+          }
+        />
+        <div className="overflow-x-auto scrollbar-thin">
+          <table className="w-full text-xs min-w-[1040px]">
+            <thead className="sticky top-0 z-10">
+              <tr>
+                <th rowSpan={2} className="px-3 py-2 bg-zinc-800 text-white text-left w-14">HARI</th>
+                <th rowSpan={2} className="px-2 py-2 bg-zinc-800 text-white text-left w-24">TGL</th>
+                <th rowSpan={2} className="px-2 py-2 bg-zinc-800 text-white text-left w-28">DISCOUNT</th>
+                <th colSpan={6} className="px-2 py-1.5 bg-sky-700 text-white text-center">TARGET</th>
+                <th colSpan={2} className="px-2 py-1.5 bg-rose-700 text-white text-center">SALES</th>
+                <th colSpan={2} className="px-2 py-1.5 bg-emerald-800 text-white text-center">O/U HARIAN</th>
+                <th colSpan={2} className="px-2 py-1.5 bg-emerald-700 text-white text-center">ACV HARIAN</th>
+                <th rowSpan={2} className="px-2 py-2 bg-zinc-800 text-white text-center">O/U<br />AKUMULASI</th>
+              </tr>
+              <tr className="text-[10px] uppercase tracking-wide text-zinc-400 border-b border-white/8">
+                <th className="px-1.5 py-1.5 bg-sky-500/10 text-right">% PERIODE</th>
+                <th className="px-1.5 py-1.5 bg-sky-500/10 text-right">VALUE</th>
+                <th className="px-1.5 py-1.5 bg-sky-500/10 text-right">% HARIAN</th>
+                <th className="px-1.5 py-1.5 bg-sky-500/10 text-right">PAGI</th>
+                <th className="px-1.5 py-1.5 bg-sky-500/10 text-right">SIANG</th>
+                <th className="px-1.5 py-1.5 bg-sky-500/10 text-right">QTY</th>
+                <th className="px-1.5 py-1.5 bg-rose-500/10 text-right">QTY</th>
+                <th className="px-1.5 py-1.5 bg-rose-500/10 text-right">NETTO</th>
+                <th className="px-1.5 py-1.5 bg-emerald-500/10 text-right">QTY</th>
+                <th className="px-1.5 py-1.5 bg-emerald-500/10 text-right">NETTO</th>
+                <th className="px-1.5 py-1.5 bg-emerald-500/10 text-right">QTY</th>
+                <th className="px-1.5 py-1.5 bg-emerald-500/10 text-right">NETTO</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/8">
+              {p.weeks.map((w) => {
+                const wDays = p.days.filter((d) => d.week === w.week)
+                const kumEnd = wDays[wDays.length - 1]?.kumOu ?? 0
+                return (
+                  <Fragment key={`pw${w.week}`}>
+                    <WeekBand w={w} kumEnd={kumEnd} />
+                    {wDays.map((d, di) => (
+                      <tr key={d.date} className={cx('hover:bg-white/5', di % 2 === 1 && 'bg-white/[0.03]', d.salesQty > 0 && 'bg-rose-500/[0.04]')}>
+                        <td className="px-3 py-1.5 font-bold text-zinc-200">{HARI_SHORT[d.hari] || d.hari}</td>
+                        <td className="px-2 py-1.5 text-zinc-400 whitespace-nowrap">{tanggalID(d.date).slice(0, 6)}</td>
+                        <td className="px-2 py-1.5 text-zinc-300 whitespace-nowrap">{d.discount || <span className="text-zinc-600">—</span>}</td>
+                        <td className="px-1.5 py-1.5 text-right text-zinc-400">{fmtPct(d.ratio)}</td>
+                        <td className="px-1.5 py-1.5 text-right font-semibold text-zinc-100 whitespace-nowrap">{d.value ? rupiah(Math.round(d.value)) : <span className="text-zinc-300">0</span>}</td>
+                        <td className="px-1.5 py-1.5 text-right text-zinc-400">{fmtPct(d.pct)}</td>
+                        <td className="px-1.5 py-1.5 text-right text-zinc-300 whitespace-nowrap">{d.pagi ? rupiah(Math.round(d.pagi)) : <span className="text-zinc-300">0</span>}</td>
+                        <td className="px-1.5 py-1.5 text-right text-zinc-300 whitespace-nowrap">{d.siang ? rupiah(Math.round(d.siang)) : <span className="text-zinc-300">0</span>}</td>
+                        <td className="px-1.5 py-1.5 text-right text-zinc-300">{d.qty ? angka(Math.round(d.qty)) : <span className="text-zinc-300">0</span>}</td>
+                        <td className="px-1.5 py-1.5 text-right font-bold text-rose-300">{d.salesQty ? angka(d.salesQty) : <span className="text-zinc-300">0</span>}</td>
+                        <td className="px-1.5 py-1.5 text-right font-bold text-rose-300 whitespace-nowrap">{d.salesNetto ? rupiah(Math.round(d.salesNetto)) : <span className="text-zinc-300">Rp 0</span>}</td>
+                        <td className="px-1.5 py-1.5 text-right"><OuCell v={d.ouQty} money={false} /></td>
+                        <td className="px-1.5 py-1.5 text-right"><OuCell v={d.ouNetto} /></td>
+                        <td className="px-1.5 py-1.5 text-right"><AcvCell v={d.acvQty} /></td>
+                        <td className="px-1.5 py-1.5 text-right"><AcvCell v={d.acvNetto} /></td>
+                        <td className="px-1.5 py-1.5 text-right"><OuCell v={d.kumOu} /></td>
+                      </tr>
+                    ))}
+                  </Fragment>
+                )
+              })}
+            </tbody>
+            <tfoot>
+              <tr className="border-t-2 border-white/20 font-bold text-white">
+                <td className="px-3 py-2" colSpan={3}>TOTAL</td>
+                <td className="px-1.5 py-2 text-right text-zinc-400">100%</td>
+                <td className="px-1.5 py-2 text-right">{rupiah(Math.round(t.value))}</td>
+                <td className="px-1.5 py-2 text-right text-zinc-400">100%</td>
+                <td className="px-1.5 py-2 text-right" colSpan={2}>{rupiah(Math.round(t.value))}</td>
+                <td className="px-1.5 py-2 text-right">{angka(Math.round(t.qty))}</td>
+                <td className="px-1.5 py-2 text-right text-rose-300">{angka(t.salesQty)}</td>
+                <td className="px-1.5 py-2 text-right text-rose-300">{rupiah(t.salesNetto)}</td>
+                <td className="px-1.5 py-2 text-right" colSpan={2}><OuCell v={t.ou} /></td>
+                <td className="px-1.5 py-2 text-right" colSpan={2}><AcvCell v={t.acv} /></td>
+                <td className="px-1.5 py-2 text-right"><OuCell v={t.ou} /></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+        <div className="px-4 py-2.5 text-[10px] text-zinc-500 border-t divider-glass">
+          Week dinomori urut dari awal periode (Monday-start, bisa lintas bulan). Kolom DISCOUNT read-only — ubah discount per tanggal di tab Breakdown (bulan kalendar). SALES otomatis dari import penjualan.
+        </div>
+      </Card>
+    </>
+  )
+}
 
 export default function TargetPage() {
   const today = todayBangkokClient()
@@ -101,6 +207,15 @@ export default function TargetPage() {
   const [fMSiang, setFMSiang] = useState('40')
   const [discounts, setDiscounts] = useState<Record<string, string>>({})
   const [dirty, setDirty] = useState(false)
+
+  // SETTING PERIODE EVENT (DB — sinkron semua perangkat; dipakai Report Omset & Panel Report Gambar)
+  const [pSetting, setPSetting] = useState<TargetPeriodSetting | null>(null)
+  const [pBreakdown, setPBreakdown] = useState<TargetPeriodResponse | null>(null)
+  const [pStart, setPStart] = useState('')
+  const [pEnd, setPEnd] = useState('')
+  const [pTarget, setPTarget] = useState('0')
+  const [pSaving, setPSaving] = useState(false)
+  const [pLoading, setPLoading] = useState(true)
 
   const { toast } = useToast()
 
@@ -125,6 +240,39 @@ export default function TargetPage() {
   }, [apply, toast])
 
   useEffect(() => { load(month) }, [month, load]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // SETTING PERIODE EVENT — muat sekali saat halaman dibuka (setting + breakdown)
+  const loadPeriod = useCallback((silent = false) => {
+    if (!silent) setPLoading(true)
+    api<{ setting: TargetPeriodSetting; breakdown: TargetPeriodResponse | null }>('/api/target-period')
+      .then((r) => {
+        setPSetting(r.setting)
+        setPBreakdown(r.breakdown)
+        setPStart(r.setting.startDate || '')
+        setPEnd(r.setting.endDate || '')
+        setPTarget(r.setting.targetValue ? String(r.setting.targetValue) : '0')
+      })
+      .catch((e) => toast(e.message, 'err'))
+      .finally(() => setPLoading(false))
+  }, [toast])
+
+  useEffect(() => { loadPeriod() }, [loadPeriod])
+
+  const savePeriod = useCallback(async () => {
+    setPSaving(true)
+    try {
+      await api('/api/target-period', {
+        method: 'POST',
+        body: JSON.stringify({ startDate: pStart, endDate: pEnd, targetValue: parseIntFmt(pTarget) }),
+      })
+      toast('Periode event tersimpan — Report Omset langsung ikut (sinkron semua perangkat)', 'ok')
+      loadPeriod(true)
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), 'err')
+    } finally {
+      setPSaving(false)
+    }
+  }, [pStart, pEnd, pTarget, loadPeriod, toast])
 
   const buildConfig = useCallback((): TargetConfig => ({
     value: parseIntFmt(fValue),
@@ -247,7 +395,48 @@ export default function TargetPage() {
         </div>
       </Card>
 
-      {/* ===== TAB: Setting Target / Breakdown & Achievement ===== */}
+      {/* ===== PERIODE EVENT — SETTING REPORT OMSET (DB, sinkron semua perangkat) ===== */}
+      <Card>
+        <CardHeader
+          title="Periode Event — Setting Report Omset (sinkron semua perangkat)"
+          desc="Mulai/Selesai + Target utk SELURUH pop up — dipakai Panel Report Gambar di tab Validasi: Target Today, Target Event Pop Up, Achievment & Forecast ikut periode ini. Tersimpan di DB, bukan per perangkat."
+        />
+        <div className="p-4 space-y-3">
+          <div className="flex flex-wrap items-end gap-3">
+            <div>
+              <label className="text-xs font-semibold text-zinc-300 block mb-1">Mulai Periode</label>
+              <Input type="date" value={pStart} onChange={(e) => setPStart(e.target.value)} className="w-40" />
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-zinc-300 block mb-1">Selesai Periode</label>
+              <Input type="date" value={pEnd} onChange={(e) => setPEnd(e.target.value)} className="w-40" />
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-zinc-300 block mb-1">Target Periode (Rp)</label>
+              <Input inputMode="numeric" value={pTarget} onChange={(e) => setPTarget(e.target.value)} className="w-44 text-right font-bold" placeholder="mis. 130000000" />
+            </div>
+            <Button onClick={() => savePeriod()} disabled={pSaving}>
+              <Icon name="check" className="w-4 h-4" /> {pSaving ? 'Menyimpan…' : 'Simpan Periode'}
+            </Button>
+            {pStart && pEnd && pEnd < pStart && (
+              <span className="text-[11px] text-amber-300 pb-1.5">Selesai lebih awal dari Mulai — dicek ulang ya</span>
+            )}
+          </div>
+          <div className="text-[11px] text-zinc-400 leading-5">
+            Target Periode disebar ke tiap hari pakai <b className="text-zinc-200">rasio hari</b> (Senin–Minggu dari Setting Target) dengan penyebut = jumlah hari itu dalam periode — total tepat = Target Periode.
+            Selesai kosong → otomatis s/d akhir bulan Mulai. Target kosong → fallback Σ target harian bulanan dalam periode.
+            Kosongkan <b className="text-zinc-200">Mulai Periode</b> + Simpan → report kembali ikut bulan kalendar. Detail harian ada di tab <b className="text-zinc-200">Periode Event</b>.
+          </div>
+          {pSetting && pSetting.startDate && pBreakdown && (
+            <div className="text-xs text-zinc-300">
+              Aktif sekarang: <b className="text-emerald-300">{tanggalID(pBreakdown.from).slice(0, 6)} → {tanggalID(pBreakdown.to).slice(0, 6)}</b> · {pBreakdown.days.length} hari · Target {rupiah(pBreakdown.targetValue)}
+              {pBreakdown.targetSource === 'bulanan' ? ' (fallback bulanan — Target Periode kosong)' : ''}
+            </div>
+          )}
+        </div>
+      </Card>
+
+      {/* ===== TAB: Setting Target / Breakdown & Achievement / Periode Event ===== */}
       <div className="inline-flex rounded-xl overflow-hidden border border-white/12 w-full sm:w-auto">
         <button
           type="button"
@@ -268,6 +457,16 @@ export default function TargetPage() {
           )}
         >
           <Icon name="chart" className="w-4 h-4 inline mr-1 -mt-0.5" /> Breakdown &amp; Achievement
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('periode')}
+          className={cx(
+            'flex-1 sm:flex-none px-4 py-2 text-xs font-bold transition-colors',
+            tab === 'periode' ? 'bg-emerald-600 text-white' : 'bg-white/5 text-zinc-300 hover:bg-white/10',
+          )}
+        >
+          <Icon name="clock" className="w-4 h-4 inline mr-1 -mt-0.5" /> Periode Event
         </button>
       </div>
 
@@ -420,7 +619,7 @@ export default function TargetPage() {
             {dirty && <Badge tone="amber">Ada perubahan — menyimpan otomatis…</Badge>}
           </div>
         </>
-      ) : (
+      ) : tab === 'breakdown' ? (
         <>
           {/* ===== BREAKDOWN MINGGUAN ===== */}
           <Card>
@@ -525,6 +724,22 @@ export default function TargetPage() {
               </div>
             )}
           </Card>
+        </>
+      ) : (
+        <>
+          {/* ===== BREAKDOWN PERIODE EVENT ===== */}
+          {pLoading ? (
+            <LogoLoader label="Memuat target periode…" />
+          ) : !pSetting?.startDate ? (
+            <Card className="p-4 text-sm text-zinc-300 leading-6">
+              Belum ada setting periode event — isi <b>Mulai Periode</b> (+ Selesai &amp; Target Periode) di kartu <b>Periode Event</b> di atas, lalu tekan <b>Simpan Periode</b>.
+              Breakdown harian periode (rasio hari, pagi/siang, SALES, O/U, ACV) tampil di sini setelahnya.
+            </Card>
+          ) : pBreakdown ? (
+            <PeriodeBreakdown p={pBreakdown} />
+          ) : (
+            <Card className="p-4 text-sm text-zinc-300">Setting periode belum lengkap — cek Mulai Periode di kartu Periode Event.</Card>
+          )}
         </>
       )}
     </div>
