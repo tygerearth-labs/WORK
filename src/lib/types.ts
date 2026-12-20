@@ -754,6 +754,17 @@ export interface SummaryResponse {
   recentScans: RecentScanEntry[]
 }
 
+/** POST /api/stock-out/bulk — hasil RETUR / keluarkan-semua stock real satu artikel
+ *  (halaman Stock Real → tab Stock Real, tombol Retur per baris artikel; qty per ukuran
+ *  diatur di modal, tiap ukuran tercatat sbg Stock Keluar + History ref RETUR-YYYYMMDD) */
+export interface StockOutBulkResponse {
+  ok: boolean
+  /** nomor referensi history (RETUR-YYYYMMDD) */
+  ref: string
+  totalQty: number
+  items: { sizeCode: string; sizeLabel: string; qtyOut: number; sisa: number }[]
+}
+
 /** POST /api/stock/upload & /api/stock-out/upload — hasil upload Excel stock masuk/keluar */
 export interface StockUploadResponse {
   ok: boolean

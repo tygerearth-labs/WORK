@@ -621,9 +621,11 @@ export function upsertStockRow(db: DB, artikel: string, sizeCode: string, sizeLa
         const out = m ? flowAt(m.out, artikel, u) : 0
         row.keluarTotal = Math.max(0, (existed ? out : 0))
       }
-      row.keluarTotal += delta
+      // delta = perubahan qty (NEGATIF saat barang keluar) → counter keluar NAIK sebanyak |delta|
+      row.keluarTotal -= delta
     } else if (flow.kind === 'masuk-undo' && row.masukTotal != null) {
-      row.masukTotal = Math.max(0, row.masukTotal - delta)
+      // undo scan masuk: delta = −qty → counter masuk TURUN sebanyak qty
+      row.masukTotal = Math.max(0, row.masukTotal + delta)
     } else if (flow.kind === 'keluar-undo' && row.keluarTotal != null) {
       row.keluarTotal = Math.max(0, row.keluarTotal - delta)
     }

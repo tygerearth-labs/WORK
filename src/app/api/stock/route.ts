@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { ensureDB, normLabel, stockViewRows, globalQOf, todayBangkok, dayBangkok } from '@/lib/store'
+import { ensureDB, normLabel, stockViewRows, globalQOf, findMasterByArtikel, todayBangkok, dayBangkok } from '@/lib/store'
 import type { StockRowApi, StockBrandRow } from '@/lib/types'
 
 export const dynamic = 'force-dynamic'
@@ -14,6 +14,7 @@ export async function GET(req: NextRequest) {
   const dept = sp.get('dept') || ''
   const issuesOnly = sp.get('issues') === '1'
   const status = sp.get('status') || '' // '' | 'laku' | 'tidak' — status per ARTIKEL (analisa 7 hari)
+  const mode = sp.get('mode') || '' // 'global' = TAB STOCK GLOBAL — hanya stock yang belum pernah masuk Pop Up
   const sort = sp.get('sort') || '' // '' alfabetis | 'sisa-asc' stock real terendah duluan | 'globalq-asc' stock global terendah duluan
   const page = Math.max(1, Number(sp.get('page')) || 1)
   const pageSize = Math.min(200, Math.max(10, Number(sp.get('pageSize')) || 50))
@@ -64,7 +65,8 @@ export async function GET(req: NextRequest) {
   // SEMUA baris stock real dihitung & ditampilkan (tanpa penyembunyian) supaya total
   // StatCards = kenyataan DB: Sisa = Masuk − Keluar − Terjual + Adjust. DIPAKAI BERSAMA
   // /api/summary (kartu dashboard). Jangan duplikasi filter penyembunyi di sini.
-  let rows: StockRowApi[] = stockViewRows(db).map(({ r, masuk, sold: s, out: o, adj, note, master }) => {
+  const viewRows = stockViewRows(db)
+  let rows: StockRowApi[] = viewRows.map(({ r, masuk, sold: s, out: o, adj, note, master }) => {
     const gq = globalQOf(db, r.artikel)
     return {
       artikel: r.artikel,
@@ -153,10 +155,66 @@ export async function GET(req: NextRequest) {
     .sort((a, b) => b.sold7 - a.sold7 || b.laku - a.laku || a.brand.localeCompare(b.brand))
     .map(({ habis: _habis, ...rest }) => rest)
 
-  // ---------- filter STATUS per artikel (analisa 7 hari) ----------
-  // laku  = ada penjualan dalam 7 hari terakhir
-  // tidak = stock real masih ada tapi 0 terjual dalam 7 hari (kandidat perhatian/retur)
-  if (status === 'laku' || status === 'tidak') {
+  // ---------- TAB STOCK GLOBAL: hanya stock yang BELUM PERNAH MASUK ke Pop Up ----------
+  // Sumber = KARTU STOCK BMC (stok akhir > 0, aturan noise sama dgn chip ukuran) — pasangan
+  // artikel|size yang SUDAH ADA di pop up DIKECUALIKAN (pernah scan/Excel masuk, masih ada
+  // fisiknya, atau pernah di-adjust). StatCards & analisa brand di atas tetap dihitung dari
+  // STOCK REAL (menggambarkan fisik pop up). Filter status & masalah tidak berlaku di tab ini.
+  if (mode === 'global') {
+    // pasangan artikel|size yang SUDAH ADA di pop up — dikecualikan dari tab global:
+    // pernah discan masuk / input Excel masuk (counter masuk > 0), ATAU masih ada fisiknya
+    // (qty > 0 — termasuk masuk via shipment DITERIMA), ATAU pernah di-adjust (opname/manual)
+    const masukSet = new Set<string>()
+    for (const v of viewRows) {
+      if (v.masuk > 0 || v.r.qty > 0 || v.adj > 0) masukSet.add(`${v.r.artikel}|${normLabel(v.r.sizeLabel)}`)
+    }
+    const sizeCodeByLabel = new Map(db.sizes.rows.filter((r) => r.active).map((r) => [normLabel(r.label), r.code]))
+    rows = [...bmcBySize.entries()]
+      .filter(([k, stok]) => stok > 0 && !masukSet.has(k))
+      .map(([key, stok]): StockRowApi => {
+        const [a9, lbl] = key.split('|')
+        const master = findMasterByArtikel(db, a9)
+        const gq = globalQOf(db, a9)
+        return {
+          artikel: a9,
+          kode: master?.kode || a9,
+          sizeCode: sizeCodeByLabel.get(lbl) || '',
+          sizeLabel: lbl,
+          masuk: 0,
+          keluar: 0,
+          real: 0,
+          sold: 0,
+          sisa: 0,
+          adj: 0,
+          updatedAt: '',
+          auto: false,
+          dept: master?.dept || '',
+          deptDetail: master?.deptDetail || '',
+          modul: master?.modul || '',
+          hjp: master?.hjp || 0,
+          disc: master?.disc || '',
+          globalQ: gq.q,
+          colorCount: gq.colors,
+          brand: (master?.prinsipal || '').toUpperCase(),
+          sold7: soldOf(sold7, a9, lbl),
+          bmc: stok,
+          bmcAda: true,
+        }
+      })
+    if (q) {
+      rows = rows.filter((r) =>
+        r.artikel.toLowerCase().includes(q) ||
+        r.kode.toLowerCase().includes(q) ||
+        r.deptDetail.toLowerCase().includes(q) ||
+        r.modul.toLowerCase().includes(q) ||
+        r.brand.toLowerCase().includes(q),
+      )
+    }
+    if (dept) rows = rows.filter((r) => r.dept === dept)
+  } else if (status === 'laku' || status === 'tidak') {
+    // ---------- filter STATUS per artikel (analisa 7 hari — tab Stock Real) ----------
+    // laku  = ada penjualan dalam 7 hari terakhir
+    // tidak = stock real masih ada tapi 0 terjual dalam 7 hari (kandidat perhatian/retur)
     rows = rows.filter((r) => {
       const a = artAgg.get(r.artikel)!
       return status === 'laku' ? a.sold7 > 0 : a.sold7 === 0 && a.sisa > 0
