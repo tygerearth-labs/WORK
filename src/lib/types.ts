@@ -404,6 +404,7 @@ export interface StockListResponse {
   page: number
   pageSize: number
   depts: string[]
+  discs: string[] // daftar nilai diskon (tab Stock Global — dari Master Stock)
   totals: { masuk: number; keluar: number; real: number; sold: number; adj: number; sisa: number; issues: number }
   window: { from: string; to: string; days: number } // window analisa penjualan (7 hari, Asia/Bangkok)
   sold7Total: number // Σ terjual 7 hari (utk StatCard)

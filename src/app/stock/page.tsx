@@ -12,13 +12,17 @@ import type { StockListResponse, StockRowApi, StockBrandRow, StockOutBulkRespons
  * - kolom STATUS per artikel: LAKU (ada penjualan 7 hari) / TIDAK LAKU (ada stok, 0 terjual) / HABIS (sisa 0 semua ukuran)
  * - TABEL ANALISA PER BRAND di atas matriks: terjual 7 hari + jumlah artikel laku/tidak laku per brand (prinsipal)
  * - FILTER STOCK: Stock Real (default) / Stock Global — mengubah urutan tabel & kolom yang disorot:
- *   Stock Real → urut sisa stock real PALING RENDAH di atas; Stock Global → urut total Q Master Stock terendah
+ *   Stock Real → urut sisa stock real PALING RENDAH di atas; Stock Global → urut total Stok BMC
+ *   per artikel dgn toggle TERBANYAK ↓ (default) / TERSEDITIK ↑
  * - TAB STOCK GLOBAL: hanya menampilkan stock KARTU STOCK BMC yang BELUM PERNAH MASUK ke pop up
  *   (pasangan artikel+ukuran tanpa riwayat scan masuk / input Excel masuk) — daftar kandidat
  *   barang yang masih bisa dikirim/request; kolom Stok BMC = stok akhir kartu per ukuran.
+ *   FILTER: Departemen, Range Stok (1–5 / 6–10 / 11–20 / 21–50 / >50 per ukuran) & Diskon.
  * - RETUR / KELUARKAN SEMUA (tab Stock Real): tombol per baris artikel → modal atur qty per
  *   ukuran (default terisi penuh = keluarkan semua) → stock real langsung berkurang, tiap
- *   ukuran tercatat sbg Stock Keluar + History (ref RETUR-…).
+ *   ukuran tercatat sbg Stock Keluar + History (ref RETUR-…). Artikel yang sudah dikeluarkan
+ *   SEMUA (sisa 0 + riwayat keluar) TIDAK ditampilkan lagi di tabel — toggle "Retur/Keluar"
+ *   di baris filter menampilkannya lagi bila perlu dicek.
  * - HIGHLIGHT ROW: kuning = Stock Real sisa ≤ 3 (MENIPIS — segera request), merah = stock real habis/minus
  * - PATOKAN STOCK: tabel menampilkan SEMUA baris stock real tanpa penyembunyian — total
  *   StatCards selalu cocok dgn kenyataan DB (Sisa = Masuk − Keluar − Terjual + Adjust).
@@ -56,6 +60,10 @@ export default function StockPage() {
   const [dept, setDept] = useState('')
   const [status, setStatus] = useState<StatusFilter>('')
   const [stokMode, setStokMode] = useState<StokMode>('real') // filter stock: Stock Real (default) / Stock Global
+  const [gSort, setGSort] = useState<'desc' | 'asc'>('desc') // urut tab global: Terbanyak ↓ (default) / Tersedikit ↑ — total Stok BMC per artikel
+  const [range, setRange] = useState('') // filter Range Stok BMC per ukuran (tab global): '' | '1-5' | '6-10' | '11-20' | '21-50' | '51+'
+  const [disc, setDisc] = useState('') // filter Diskon (tab global) — nilai persis dari Master Stock
+  const [showKeluar, setShowKeluar] = useState(false) // tab real: tampilkan juga artikel yang sudah diretur/dikeluarkan SEMUA
   const [issues, setIssues] = useState(false)
   const [page, setPage] = useState(1)
   const [lastSync, setLastSync] = useState<Date | null>(null)
@@ -100,10 +108,19 @@ export default function StockPage() {
   const load = useCallback((silent = false) => {
     if (!silent) setLoading(true)
     const sp = new URLSearchParams({ q, dept, page: String(page), pageSize: '50' })
-    // urut STOK PALING RENDAH duluan (server-side, total per artikel) — sesuai filter Stock Real/Global
-    sp.set('sort', stokMode === 'global' ? 'globalq-asc' : 'sisa-asc')
+    // urut STOK server-side (total per artikel) — sesuai filter Stock Real/Global:
+    // Stock Real → stock real terendah duluan; Stock Global → total Stok BMC per artikel
+    // (Terbanyak ↓ default / Tersedikit ↑)
+    sp.set('sort', stokMode === 'global' ? (gSort === 'desc' ? 'globalq-desc' : 'globalq-asc') : 'sisa-asc')
     // TAB STOCK GLOBAL → mode=global: hanya stock yang belum pernah masuk Pop Up (scan masuk)
-    if (stokMode === 'global') sp.set('mode', 'global')
+    // + filter Range Stok & Diskon
+    if (stokMode === 'global') {
+      sp.set('mode', 'global')
+      if (range) sp.set('range', range)
+      if (disc) sp.set('disc', disc)
+    } else if (showKeluar) {
+      sp.set('showKeluar', '1') // tab real: tampilkan juga artikel yang sudah diretur/dikeluarkan SEMUA
+    }
     if (issues) sp.set('issues', '1')
     if (status) sp.set('status', status)
     api<StockListResponse>(`/api/stock?${sp}`)
@@ -113,7 +130,7 @@ export default function StockPage() {
       })
       .catch((e) => { if (!silent) toast(e.message, 'err') })
       .finally(() => { if (!silent) setLoading(false) })
-  }, [q, dept, status, stokMode, issues, page, toast])
+  }, [q, dept, status, stokMode, gSort, range, disc, showKeluar, issues, page, toast])
 
   useEffect(() => { load() }, [load]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -288,7 +305,7 @@ export default function StockPage() {
       <div className="flex items-center justify-between gap-3">
         <div>
           <h1 className="text-lg md:text-xl font-extrabold text-white">Stock Real Pop Up</h1>
-          <p className="text-xs text-zinc-400 mt-0.5">Tabel menampilkan <b>SEMUA stock real</b> — total StatCards selalu cocok dgn kenyataan (Sisa = Masuk − Keluar − Terjual + Adjust). Diurut <b>stock paling rendah duluan</b> (ikut filter Stock Real/Global) — baris kuning = Stock Real sisa ≤ 3 (MENIPIS), merah = habis/minus (selisih import — terjual tanpa pernah discan masuk; lakukan Adjust opname). Chip ukuran <b>hanya untuk size yang ada di KARTU STOCK BMC</b> (badge = stock real, stok BMC 0 = nonaktif) — <b>klik chip</b> → popover Adjust QTY muncul langsung di chip (hero = <b>patokan request = Sisa Stock BMC − Stock Real</b> — fisik di pop up mengurangi kebutuhan request). Kumpulkan barang lewat chip / <b>+REQ</b>, lalu buka <b>tombol Request di kiri bawah</b> (selalu terlihat) untuk atur &amp; kirim via WhatsApp — tanpa perlu scroll bolak-balik.{lastSync && <span className="ml-1">Diperbarui {lastSync.toLocaleTimeString('id-ID')}.</span>}</p>
+          <p className="text-xs text-zinc-400 mt-0.5">Tabel menampilkan <b>SEMUA stock real</b> — total StatCards selalu cocok dgn kenyataan (Sisa = Masuk − Keluar − Terjual + Adjust). Diurut <b>stock paling rendah duluan</b> (ikut filter Stock Real/Global) — baris kuning = Stock Real sisa ≤ 3 (MENIPIS), merah = habis/minus (selisih import — terjual tanpa pernah discan masuk; lakukan Adjust opname). <b>Artikel yang sudah diretur/dikeluarkan semua tidak ditampilkan</b> — tombol "Retur/Keluar" di baris filter menampilkannya lagi. Chip ukuran <b>hanya untuk size yang ada di KARTU STOCK BMC</b> (badge = stock real, stok BMC 0 = nonaktif) — <b>klik chip</b> → popover Adjust QTY muncul langsung di chip (hero = <b>patokan request = Sisa Stock BMC − Stock Real</b> — fisik di pop up mengurangi kebutuhan request). Kumpulkan barang lewat chip / <b>+REQ</b>, lalu buka <b>tombol Request di kiri bawah</b> (selalu terlihat) untuk atur &amp; kirim via WhatsApp — tanpa perlu scroll bolak-balik.{lastSync && <span className="ml-1">Diperbarui {lastSync.toLocaleTimeString('id-ID')}.</span>}</p>
           <p className="text-[11px] text-zinc-500 mt-1">Persamaan stock per artikel+ukuran: <b className="text-zinc-300">Sisa = Masuk (stock awal) − Keluar (SJ) − Terjual + Adjust</b>. Adjust opname/manual tercatat ber-keterangan — angka Masuk tetap acuan scan masuk, tidak ikut berubah.</p>
         </div>
         <div className="flex gap-2">
@@ -373,40 +390,43 @@ export default function StockPage() {
           }
           desc={
             stokMode === 'global'
-              ? 'Hanya stock KARTU STOCK BMC yang BELUM PERNAH masuk ke pop up (tanpa riwayat scan masuk / input Excel masuk untuk pasangan artikel+ukuran). Kolom Stok BMC = stok akhir kartu per ukuran — kandidat barang yang masih bisa dikirim/request. StatCards & analisa brand di atas tetap menggambarkan fisik pop up.'
-              : 'Terjual 7 hari terakhir (Asia/Bangkok) + status LAKU / TIDAK LAKU / HABIS per artikel, diurut stock paling rendah duluan. Tab Stock Global menampilkan kandidat barang yang belum pernah masuk pop up.'
+              ? 'Hanya stock KARTU STOCK BMC yang BELUM PERNAH masuk ke pop up (tanpa riwayat scan masuk / input Excel masuk untuk pasangan artikel+ukuran). Kolom Stok BMC = stok akhir kartu per ukuran — kandidat barang yang masih bisa dikirim/request. Urutan & filter: Terbanyak/Tersedikit (total Stok BMC per artikel), Departemen, Range Stok & Diskon. StatCards & analisa brand di atas tetap menggambarkan fisik pop up.'
+              : 'Terjual 7 hari terakhir (Asia/Bangkok) + status LAKU / TIDAK LAKU / HABIS per artikel, diurut stock paling rendah duluan. Artikel yang sudah DIRETUR / DIKELUARKAN SEMUA disembunyikan — toggle "Retur/Keluar" menampilkannya lagi.'
           }
-          right={
-            <div className="flex flex-wrap gap-2">
-              <div className="inline-flex rounded-xl overflow-hidden border border-white/12" role="group" aria-label="Filter stock">
-                {([
-                  ['real', 'Stock Real'],
-                  ['global', 'Stock Global'],
-                ] as const).map(([m, label]) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => { setStokMode(m); setPage(1) }}
-                    title={m === 'real' ? 'Tampilkan & urut berdasarkan Stock Real (fisik pop up) — default' : 'Tampilkan & urut berdasarkan Stock Global (total Q Master Stock artikel)'}
-                    className={cx('px-3 py-2 text-xs font-bold transition-colors', stokMode === m ? 'bg-emerald-600 text-white' : 'bg-white/5 text-zinc-300 hover:bg-white/10')}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <Input
-                placeholder="Cari artikel / brand…"
-                value={q}
-                onChange={(e) => {
-                  setQ(e.target.value)
-                  setPage(1)
-                }}
-                className="w-40 md:w-56"
-              />
-              <Select value={dept} onChange={(e) => { setDept(e.target.value); setPage(1) }} className="w-36">
-                <option value="">Semua Dept</option>
-                {data?.depts.map((d) => <option key={d} value={d}>{d}</option>)}
-              </Select>
+        />
+        {/* ---------- BARIS FILTER — semua kontrol dalam satu baris rapi ---------- */}
+        <div className="flex flex-wrap items-center gap-2 px-4 pt-1 pb-3 border-b border-white/8">
+          <div className="inline-flex rounded-xl overflow-hidden border border-white/12" role="group" aria-label="Filter stock">
+            {([
+              ['real', 'Stock Real'],
+              ['global', 'Stock Global'],
+            ] as const).map(([m, label]) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => { setStokMode(m); setPage(1) }}
+                title={m === 'real' ? 'Tampilkan & urut berdasarkan Stock Real (fisik pop up) — default' : 'Tampilkan & urut berdasarkan total Stok BMC per artikel'}
+                className={cx('px-3 py-2 text-xs font-bold transition-colors', stokMode === m ? 'bg-emerald-600 text-white' : 'bg-white/5 text-zinc-300 hover:bg-white/10')}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <Input
+            placeholder="Cari artikel / brand…"
+            value={q}
+            onChange={(e) => {
+              setQ(e.target.value)
+              setPage(1)
+            }}
+            className="w-44 md:w-56"
+          />
+          <Select value={dept} onChange={(e) => { setDept(e.target.value); setPage(1) }} className="w-36">
+            <option value="">Semua Dept</option>
+            {data?.depts.map((d) => <option key={d} value={d}>{d}</option>)}
+          </Select>
+          {stokMode === 'real' ? (
+            <>
               <Select value={status} onChange={(e) => { setStatus(e.target.value as StatusFilter); setPage(1) }} className="w-36" aria-label="Filter status analisa">
                 <option value="">Semua Status</option>
                 <option value="laku">Laku (7 Hari)</option>
@@ -415,9 +435,48 @@ export default function StockPage() {
               <Button variant={issues ? 'primary' : 'secondary'} size="sm" onClick={() => { setIssues(!issues); setPage(1) }}>
                 <Icon name="warn" className="w-4 h-4" /> Masalah
               </Button>
-            </div>
-          }
-        />
+              <Button
+                variant={showKeluar ? 'primary' : 'secondary'}
+                size="sm"
+                onClick={() => { setShowKeluar(!showKeluar); setPage(1) }}
+                title="Tampilkan juga artikel yang sudah DIRETUR / DIKELUARKAN SEMUA (stock real 0 dengan riwayat keluar) — sembunyi default biar tabel rapi"
+              >
+                <Icon name="out" className="w-4 h-4" /> Retur/Keluar
+              </Button>
+            </>
+          ) : (
+            <>
+              <div className="inline-flex rounded-xl overflow-hidden border border-white/12" role="group" aria-label="Urutkan stock">
+                {([
+                  ['desc', 'Terbanyak ↓'],
+                  ['asc', 'Tersedikit ↑'],
+                ] as const).map(([d, label]) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => { setGSort(d); setPage(1) }}
+                    title={d === 'desc' ? 'Stock terbanyak di atas — urut total Stok BMC per artikel (descending)' : 'Stock tersedikit di atas — urut total Stok BMC per artikel (ascending)'}
+                    className={cx('px-3 py-2 text-xs font-bold transition-colors', gSort === d ? 'bg-emerald-600 text-white' : 'bg-white/5 text-zinc-300 hover:bg-white/10')}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <Select value={range} onChange={(e) => { setRange(e.target.value); setPage(1) }} className="w-40" aria-label="Filter range stok">
+                <option value="">Semua Range Stok</option>
+                <option value="1-5">Stok 1–5 pcs</option>
+                <option value="6-10">Stok 6–10 pcs</option>
+                <option value="11-20">Stok 11–20 pcs</option>
+                <option value="21-50">Stok 21–50 pcs</option>
+                <option value="51+">Stok &gt; 50 pcs</option>
+              </Select>
+              <Select value={disc} onChange={(e) => { setDisc(e.target.value); setPage(1) }} className="w-40" aria-label="Filter diskon">
+                <option value="">Semua Diskon</option>
+                {data?.discs.map((d) => <option key={d} value={d}>{d}</option>)}
+              </Select>
+            </>
+          )}
+        </div>
         {loading ? (
           <LogoLoader label="Memuat analisa stock real…" />
         ) : data && data.rows.length > 0 ? (
@@ -437,7 +496,7 @@ export default function StockPage() {
                     </>
                   )}
                   {stokMode === 'global' ? (
-                    <th className="px-2 py-2 font-semibold text-right text-emerald-300" title="Stok Akhir KARTU STOCK BMC (semua ukuran artikel) — stock yang belum pernah masuk ke pop up">Stok BMC</th>
+                    <th className="px-2 py-2 font-semibold text-right text-emerald-300" title="Stok Akhir KARTU STOCK BMC (semua ukuran artikel) — stock yang belum pernah masuk ke pop up. Diurut Terbanyak ↓ / Tersedikit ↑ berdasarkan total per artikel">Stok BMC{gSort === 'desc' ? ' ↓' : ' ↑'}</th>
                   ) : (
                     <th className="px-2 py-2 font-semibold text-right text-sky-300" title="Sisa Stock Real (fisik pop up) — filter aktif">Sisa</th>
                   )}
@@ -614,8 +673,10 @@ export default function StockPage() {
           </div>
         ) : stokMode === 'global' ? (
           <EmptyState
-            title="Tidak ada stock global yang belum masuk"
-            desc="Semua pasangan artikel+ukuran di KARTU STOCK BMC sudah pernah discan masuk ke pop up (atau kartu BMC belum diupload / stok akhirnya 0)."
+            title={range || disc || q || dept ? 'Tidak ada yang cocok dengan filter' : 'Tidak ada stock global yang belum masuk'}
+            desc={range || disc || q || dept
+              ? 'Coba longgarkan filter Range Stok / Diskon / Departemen atau hapus kata kunci pencarian.'
+              : 'Semua pasangan artikel+ukuran di KARTU STOCK BMC sudah pernah discan masuk ke pop up (atau kartu BMC belum diupload / stok akhirnya 0).'}
           />
         ) : (
           <EmptyState
@@ -635,6 +696,7 @@ export default function StockPage() {
         {data && data.rows.length > 0 && stokMode === 'global' && (
           <div className="px-4 py-3 border-t border-white/8 flex flex-wrap gap-x-4 gap-y-1.5 text-[11px] text-zinc-400">
             <span><b className="text-emerald-300">Stok BMC</b> = Stok Akhir KARTU STOCK BMC (yang belum pernah masuk pop up) · <b className="text-zinc-200">klik ukuran</b> = popover Adjust QTY request (patokan = Stok BMC − Stock Real)</span>
+            <span><b className="text-emerald-300">Terbanyak ↓ / Tersedikit ↑</b> = urutan berdasarkan total Stok BMC per artikel · <b className="text-zinc-200">Range Stok</b> menyaring per ukuran (1–5 / 6–10 / 11–20 / 21–50 / &gt;50) · <b className="text-zinc-200">Diskon &amp; Departemen</b> sesuai Master Stock</span>
             <span>Baris hilang dari daftar ini begitu barangnya discan masuk (scan / input Excel masuk / shipment diterima) — cek fisik pop up di tab <b className="text-sky-300">Stock Real</b>.</span>
           </div>
         )}
@@ -647,6 +709,7 @@ export default function StockPage() {
             <span><b className="text-amber-300">baris kuning</b> = Stock Real sisa ≤ 3 (segera request) · <b className="text-rose-400">baris merah</b> = habis/minus · <b className="text-emerald-200">LAKU</b> = ada penjualan 7 hari · <b className="text-amber-200">TIDAK LAKU</b> = ada stok, 0 terjual · <b className="text-zinc-300">HABIS</b> = sisa 0 semua ukuran</span>
             <span><b className="text-rose-300">chip merah</b> = sudah di daftar request · <b className="text-zinc-200">klik ukuran</b> = popover Adjust QTY langsung di chip (hero = patokan request = Sisa Stock BMC − Stock Real) · chip abu-abu nonaktif = stok BMC 0 · ukuran tidak ada di KARTU STOCK BMC tidak ditampilkan</span>
             <span><b className="text-amber-300">tombol Retur</b> (ikon keluar di kolom +REQ) = keluarkan SEMUA stock real artikel — qty per ukuran bisa diatur di modal; tercatat sbg Stock Keluar + History (ref RETUR-…)</span>
+            <span><b className="text-zinc-200">artikel yang sudah diretur/dikeluarkan semua</b> (sisa 0 + riwayat keluar) tidak ditampilkan di tabel — toggle <b className="text-amber-300">Retur/Keluar</b> di baris filter menampilkannya lagi</span>
           </div>
         )}
       </Card>
@@ -687,47 +750,97 @@ export default function StockPage() {
       <Modal
         open={!!returArt}
         onClose={() => { if (!returSaving) setReturArt(null) }}
-        title={returArt ? `Retur / Keluarkan Stock — ${returArt.kode}` : 'Retur'}
+        title="Retur / Keluarkan Stock"
       >
         {returArt && (() => {
           const total = returArt.sizes.reduce((s, x) => s + (returQty[x.sizeLabel] || 0), 0)
           const nSize = returArt.sizes.filter((x) => (returQty[x.sizeLabel] || 0) > 0).length
+          const sisaTotal = returArt.sizes.reduce((s, x) => s + x.sisa, 0)
           return (
-            <div className="space-y-3">
-              <p className="text-xs text-zinc-400 leading-5">
-                Keluarkan stock real artikel ini dari Pop Up (retur ke gudang). <b className="text-zinc-200">Default: semua ukuran terisi penuh</b> —
-                ubah qty per ukuran bila hanya sebagian yang dikeluarkan (<b className="text-zinc-200">0 = tetap di pop up</b>).
-                Tiap ukuran tercatat sbg <b className="text-zinc-200">Stock Keluar</b> + History (ref <span className="font-mono">RETUR-…</span>) dan stock real langsung berkurang.
+            <div className="p-4 space-y-3">
+              {/* HEADER RINGKAS — kode artikel + total pcs keluar saat ini */}
+              <div className="rounded-xl border border-amber-400/30 bg-amber-500/[0.07] px-3 py-3 flex items-center gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="font-mono font-bold text-zinc-100 text-sm truncate">{returArt.kode}</div>
+                  <div className="text-[11px] text-zinc-400 mt-0.5">Stock real artikel ini dikeluarkan dari Pop Up (retur ke gudang)</div>
+                </div>
+                <div className="text-right shrink-0">
+                  <div className={cx('text-xl font-extrabold tabular-nums leading-6', total > 0 ? 'text-amber-300' : 'text-zinc-400')}>{angka(total)}</div>
+                  <div className="text-[10px] text-zinc-400">pcs keluar · {nSize}/{returArt.sizes.length} ukuran</div>
+                </div>
+              </div>
+
+              <p className="text-[11px] text-zinc-400 leading-5">
+                Default semua ukuran terisi penuh — ubah qty per ukuran bila hanya sebagian yang keluar
+                (<b className="text-zinc-200">0 = tetap di pop up</b>). Tiap ukuran tercatat sbg <b className="text-zinc-200">Stock Keluar</b> +
+                History (ref <span className="font-mono">RETUR-…</span>) dan stock real langsung berkurang.
               </p>
+
+              {/* AKSI CEPAT — isi semua sisa / kosongkan semua */}
               <div className="flex flex-wrap items-center gap-2">
-                <Button size="sm" variant="secondary" onClick={() => setReturQty(Object.fromEntries(returArt.sizes.map((s) => [s.sizeLabel, s.sisa])))} title="Semua ukuran terisi sisa penuh">
-                  Isi Semua
+                <Button size="sm" variant="secondary" onClick={() => setReturQty(Object.fromEntries(returArt.sizes.map((s) => [s.sizeLabel, s.sisa])))} title="Semua ukuran terisi sisa penuh (keluarkan semua)">
+                  <Icon name="check" className="w-3.5 h-3.5" /> Isi Semua
                 </Button>
                 <Button size="sm" variant="secondary" onClick={() => setReturQty(Object.fromEntries(returArt.sizes.map((s) => [s.sizeLabel, 0])))} title="Semua qty 0 (tidak ada yang keluar)">
-                  Kosongkan
+                  <Icon name="x" className="w-3.5 h-3.5" /> Kosongkan
                 </Button>
                 <div className="flex-1" />
-                <Badge tone={total > 0 ? 'amber' : undefined}>{nSize} ukuran · {angka(total)} pcs</Badge>
+                <span className="text-[11px] text-zinc-400">sisa total <b className="text-sky-200 tabular-nums">{angka(sisaTotal)}</b> pcs</span>
               </div>
-              <div className="rounded-xl border border-white/10 divide-y divide-white/8 max-h-[45vh] overflow-y-auto scrollbar-thin">
-                {returArt.sizes.map((s) => (
-                  <div key={s.sizeLabel} className="flex items-center gap-3 px-3 py-2">
-                    <div className="w-14 font-mono text-xs font-bold text-zinc-100">{s.sizeLabel}</div>
-                    <div className="text-[11px] text-zinc-400 flex-1">sisa stock real <b className="text-sky-200 tabular-nums">{s.sisa}</b></div>
-                    <Input
-                      type="number"
-                      min={0}
-                      max={s.sisa}
-                      value={returQty[s.sizeLabel] ?? 0}
-                      onChange={(e) => setReturQty((c) => ({ ...c, [s.sizeLabel]: Math.max(0, Math.min(s.sisa, Math.floor(Number(e.target.value) || 0))) }))}
-                      className="w-20 text-right tabular-nums"
-                      aria-label={`Qty keluar ukuran ${s.sizeLabel}`}
-                    />
-                  </div>
-                ))}
+
+              {/* DAFTAR UKURAN — chip size + bar proporsi keluar + stepper qty */}
+              <div className="rounded-xl border border-white/10 divide-y divide-white/8 max-h-[40vh] overflow-y-auto scrollbar-thin">
+                {returArt.sizes.map((s) => {
+                  const qty = Math.min(s.sisa, Math.max(0, returQty[s.sizeLabel] ?? 0))
+                  const pct = s.sisa > 0 ? Math.round((qty / s.sisa) * 100) : 0
+                  return (
+                    <div key={s.sizeLabel} className={cx('flex items-center gap-3 px-3 py-2.5 transition-colors', qty > 0 && 'bg-amber-500/[0.05]')}>
+                      <div className="w-12 shrink-0 rounded-lg bg-white/5 border border-white/12 py-1 text-center font-mono text-xs font-bold text-zinc-100">{s.sizeLabel}</div>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-[11px] text-zinc-400">
+                          sisa <b className="text-sky-200 tabular-nums">{s.sisa}</b> · keluar <b className={cx('tabular-nums', qty > 0 ? 'text-amber-300' : 'text-zinc-500')}>{qty}</b>
+                        </div>
+                        <div className="mt-1 h-1.5 rounded-full bg-white/8 overflow-hidden" aria-hidden="true">
+                          <div className="h-full rounded-full bg-gradient-to-r from-amber-500 to-amber-400 transition-all" style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setReturQty((c) => ({ ...c, [s.sizeLabel]: Math.max(0, qty - 1) }))}
+                          disabled={qty <= 0}
+                          aria-label={`Kurangi qty ukuran ${s.sizeLabel}`}
+                          className="w-8 h-8 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center text-zinc-300 hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          <Icon name="minus" className="w-4 h-4" />
+                        </button>
+                        <Input
+                          type="number"
+                          min={0}
+                          max={s.sisa}
+                          value={qty}
+                          onChange={(e) => setReturQty((c) => ({ ...c, [s.sizeLabel]: Math.max(0, Math.min(s.sisa, Math.floor(Number(e.target.value) || 0))) }))}
+                          className="w-14 text-center tabular-nums px-1"
+                          aria-label={`Qty keluar ukuran ${s.sizeLabel}`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setReturQty((c) => ({ ...c, [s.sizeLabel]: Math.min(s.sisa, qty + 1) }))}
+                          disabled={qty >= s.sisa}
+                          aria-label={`Tambah qty ukuran ${s.sizeLabel}`}
+                          className="w-8 h-8 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center text-zinc-300 hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          <Icon name="plus" className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
               </div>
+
+              {/* SUBMIT — ringkasan ikut di tombol */}
               <Button variant="primary" className="w-full" disabled={returSaving || total <= 0} onClick={submitRetur}>
-                <Icon name="out" className="w-4 h-4" /> {returSaving ? 'Memproses…' : `Keluarkan ${angka(total)} pcs`}
+                <Icon name="out" className="w-4 h-4" /> {returSaving ? 'Memproses…' : `Keluarkan ${angka(total)} pcs dari ${nSize} ukuran`}
               </Button>
             </div>
           )

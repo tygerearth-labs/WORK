@@ -15,7 +15,10 @@ export async function GET(req: NextRequest) {
   const issuesOnly = sp.get('issues') === '1'
   const status = sp.get('status') || '' // '' | 'laku' | 'tidak' — status per ARTIKEL (analisa 7 hari)
   const mode = sp.get('mode') || '' // 'global' = TAB STOCK GLOBAL — hanya stock yang belum pernah masuk Pop Up
-  const sort = sp.get('sort') || '' // '' alfabetis | 'sisa-asc' stock real terendah duluan | 'globalq-asc' stock global terendah duluan
+  const sort = sp.get('sort') || '' // '' alfabetis | 'sisa-asc' stock real terendah duluan | 'globalq-asc'/'globalq-desc' urut total Stok BMC per artikel (tab global)
+  const range = sp.get('range') || '' // filter RANGE STOK BMC per ukuran (tab global): '1-5' | '6-10' | '11-20' | '21-50' | '51+'
+  const disc = sp.get('disc') || '' // filter DISKON persis seperti di Master Stock (tab global)
+  const showKeluar = sp.get('showKeluar') === '1' // tab real: tampilkan juga artikel yang sudah DIRETUR/DIKELUARKAN SEMUA (default: disembunyikan)
   const page = Math.max(1, Number(sp.get('page')) || 1)
   const pageSize = Math.min(200, Math.max(10, Number(sp.get('pageSize')) || 50))
 
@@ -98,7 +101,9 @@ export async function GET(req: NextRequest) {
 
   // daftar dept utk filter — dihitung sebelum filter q/dept/status
   // supaya opsi dept tetap stabil saat user sedang mencari/memfilter
-  const depts = [...new Set(rows.map((r) => r.dept).filter(Boolean))].sort()
+  // (tab global: dihitung ulang dari baris global + daftar DISKON ikut diisi)
+  let depts = [...new Set(rows.map((r) => r.dept).filter(Boolean))].sort()
+  let discs: string[] = []
 
   if (q) {
     rows = rows.filter((r) =>
@@ -126,16 +131,17 @@ export async function GET(req: NextRequest) {
 
   // ---------- tabel ANALISA PER BRAND (7 hari) ----------
   // kelompokkan per ARTIKEL dulu (status = laku/tidak laku level artikel), lalu agregat per brand
-  interface ArtAgg { brand: string; sisa: number; sold7: number }
+  interface ArtAgg { brand: string; sisa: number; sold7: number; keluar: number }
   const artAgg = new Map<string, ArtAgg>()
   for (const r of rows) {
     let a = artAgg.get(r.artikel)
     if (!a) {
-      a = { brand: r.brand || '(tanpa brand)', sisa: 0, sold7: 0 }
+      a = { brand: r.brand || '(tanpa brand)', sisa: 0, sold7: 0, keluar: 0 }
       artAgg.set(r.artikel, a)
     }
     a.sisa += r.sisa
     a.sold7 += r.sold7
+    a.keluar += r.keluar
   }
   const brandMap = new Map<string, StockBrandRow & { habis: number }>()
   for (const a of artAgg.values()) {
@@ -154,6 +160,19 @@ export async function GET(req: NextRequest) {
   const brands = [...brandMap.values()]
     .sort((a, b) => b.sold7 - a.sold7 || b.laku - a.laku || a.brand.localeCompare(b.brand))
     .map(({ habis: _habis, ...rest }) => rest)
+
+  // ---------- TAB STOCK REAL: sembunyikan artikel yang sudah DIRETUR / DIKELUARKAN SEMUA ----------
+  // Artikel dgn total sisa <= 0 tapi punya riwayat keluar (retur/SJ) tidak ditampilkan lagi di
+  // tabel — barangnya sudah tidak ada di pop up, biar tabel rapi. Toggle "Retur/Keluar"
+  // (showKeluar=1) menampilkannya lagi; tombol Masalah (issuesOnly) juga tetap memperlihatkan
+  // baris minus yang perlu di-adjust. Totals StatCards & analisa brand di atas dihitung SEBELUM
+  // filter ini → patokan angka tidak berubah.
+  if (mode !== 'global' && !showKeluar && !issuesOnly) {
+    const keluarHabis = new Set(
+      [...artAgg.entries()].filter(([, a]) => a.sisa <= 0 && a.keluar > 0).map(([art]) => art),
+    )
+    if (keluarHabis.size > 0) rows = rows.filter((r) => !keluarHabis.has(r.artikel))
+  }
 
   // ---------- TAB STOCK GLOBAL: hanya stock yang BELUM PERNAH MASUK ke Pop Up ----------
   // Sumber = KARTU STOCK BMC (stok akhir > 0, aturan noise sama dgn chip ukuran) — pasangan
@@ -210,6 +229,19 @@ export async function GET(req: NextRequest) {
         r.brand.toLowerCase().includes(q),
       )
     }
+    // daftar opsi filter tab global: Departemen + Diskon dihitung dari baris global
+    // (sebelum filter diterapkan, supaya opsi tetap stabil saat memfilter)
+    depts = [...new Set(rows.map((r) => r.dept).filter(Boolean))].sort()
+    discs = [...new Set(rows.map((r) => r.disc).filter(Boolean))].sort()
+    // filter RANGE STOK BMC per ukuran: '1-5' | '6-10' | '11-20' | '21-50' | '51+'
+    if (range) {
+      const [min, max] = range.endsWith('+')
+        ? [Number(range.slice(0, -1)) || 0, Infinity]
+        : range.split('-').map((n) => Number(n)) as [number, number]
+      rows = rows.filter((r) => r.bmc >= (min || 0) && r.bmc <= (Number.isFinite(max) ? max : Infinity))
+    }
+    // filter DISKON persis seperti tercantum di Master Stock
+    if (disc) rows = rows.filter((r) => r.disc === disc)
     if (dept) rows = rows.filter((r) => r.dept === dept)
   } else if (status === 'laku' || status === 'tidak') {
     // ---------- filter STATUS per artikel (analisa 7 hari — tab Stock Real) ----------
@@ -223,13 +255,20 @@ export async function GET(req: NextRequest) {
 
   // ---------- urutan baris ----------
   // default: alfabetis per artikel+ukuran.
-  // sort=sisa-asc / globalq-asc: STOK PALING RENDAH DI ATAS — total per ARTIKEL (bukan per ukuran)
+  // sort=sisa-asc: STOK REAL PALING RENDAH DI ATAS — total per ARTIKEL (bukan per ukuran)
   // dipakai sebagai kunci utama, jadi semua ukuran 1 artikel tetap ngumpul & paging tetap benar.
+  // sort=globalq-asc/desc (tab Stock Global): urut berdasarkan TOTAL STOK BMC per artikel —
+  // asc = tersedikit duluan, desc = TERBANYAK DULUAN (kunci = angka yang tampil di kolom Stok BMC).
   const totSisaOf = (a: string) => artAgg.get(a)?.sisa ?? 0
+  const bmcTot = new Map<string, number>()
+  if (mode === 'global') for (const r of rows) bmcTot.set(r.artikel, (bmcTot.get(r.artikel) || 0) + r.bmc)
+  const bmcTotOf = (a: string) => bmcTot.get(a) ?? 0
   if (sort === 'sisa-asc') {
     rows.sort((a, b) => totSisaOf(a.artikel) - totSisaOf(b.artikel) || a.artikel.localeCompare(b.artikel) || a.sizeLabel.localeCompare(b.sizeLabel))
   } else if (sort === 'globalq-asc') {
-    rows.sort((a, b) => a.globalQ - b.globalQ || totSisaOf(a.artikel) - totSisaOf(b.artikel) || a.artikel.localeCompare(b.artikel) || a.sizeLabel.localeCompare(b.sizeLabel))
+    rows.sort((a, b) => bmcTotOf(a.artikel) - bmcTotOf(b.artikel) || a.artikel.localeCompare(b.artikel) || a.sizeLabel.localeCompare(b.sizeLabel))
+  } else if (sort === 'globalq-desc') {
+    rows.sort((a, b) => bmcTotOf(b.artikel) - bmcTotOf(a.artikel) || a.artikel.localeCompare(b.artikel) || a.sizeLabel.localeCompare(b.sizeLabel))
   } else {
     rows.sort((a, b) => a.artikel.localeCompare(b.artikel) || a.sizeLabel.localeCompare(b.sizeLabel))
   }
@@ -242,6 +281,7 @@ export async function GET(req: NextRequest) {
     page,
     pageSize,
     depts,
+    discs,
     totals,
     window: { from, to: today, days: ANALISA_DAYS },
     sold7Total,

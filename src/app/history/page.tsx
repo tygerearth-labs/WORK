@@ -1,37 +1,22 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, angka, jam, tanggalID, Badge, Button, Card, CardHeader, EmptyState, Icon, Input, Modal, cx, useToast } from '@/components/ui'
+import { useCallback, useEffect, useState } from 'react'
+import { api, angka, tanggalID, Button, Card, CardHeader, EmptyState, Icon, Input, cx, useToast } from '@/components/ui'
 import LogoLoader from '@/components/logo-loader'
-import type { HistEntry, HistoryResponse, SizeRow } from '@/lib/types'
+import type { HistoryResponse } from '@/lib/types'
 
 /**
  * HISTORY STOCK — SIMPLE: satu tabel ringkasan PER ARTIKEL per hari.
  * Kolom: Masuk Real | Keluar (SJ/retur) | Penjualan | Net — 3 kategori digabung jadi kolom,
- * bukan daftar panjang per kejadian. Shipment/SJ yang masih DIKIRIM tampil ringkas
- * di seksi "Menunggu Diterima" (tombol Tandai Diterima tetap ada).
+ * bukan daftar panjang per kejadian. (Seksi "Menunggu Diterima" & flow shipment
+ * "Barang Dikirim/Tandai Diterima" DIHAPUS — barang masuk cukup discan / upload Excel masuk.)
  */
-
-interface SizePickCtx {
-  artikel: string
-  sizeCode?: string
-  sizes: SizeRow[]
-}
 
 export default function HistoryPage() {
   const [date, setDate] = useState(() => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date()))
   const [q, setQ] = useState('')
   const [data, setData] = useState<HistoryResponse | null>(null)
   const [loading, setLoading] = useState(true)
-
-  // form shipment
-  const [formOpen, setFormOpen] = useState(false)
-  const [fBarcode, setFBarcode] = useState('')
-  const [fQty, setFQty] = useState('1')
-  const [fNote, setFNote] = useState('')
-  const [sizePick, setSizePick] = useState<SizePickCtx | null>(null)
-  const [saving, setSaving] = useState(false)
-  const fBarcodeRef = useRef<HTMLInputElement>(null)
 
   const { toast } = useToast()
 
@@ -46,54 +31,7 @@ export default function HistoryPage() {
 
   useEffect(load, [load]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const markReceived = useCallback(async (id: string) => {
-    try {
-      await api('/api/history', { method: 'PATCH', body: JSON.stringify({ id, status: 'DITERIMA' }) })
-      toast('Barang ditandai DITERIMA — masuk ke Stock Real Pop Up', 'ok')
-      load(true)
-    } catch (e) {
-      toast(e instanceof Error ? e.message : String(e), 'err')
-    }
-  }, [toast, load])
-
-  const removeEntry = useCallback(async (id: string) => {
-    try {
-      await api(`/api/history?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
-      toast('Entri dihapus', 'ok')
-      load(true)
-    } catch (e) {
-      toast(e instanceof Error ? e.message : String(e), 'err')
-    }
-  }, [toast, load])
-
-  const submitShipment = useCallback(async (sizeCode?: string) => {
-    setSaving(true)
-    try {
-      const body: Record<string, unknown> = { barcode: fBarcode.trim(), qty: Math.max(1, Number(fQty) || 1), note: fNote.trim() }
-      if (sizeCode) body.sizeCode = sizeCode
-      await api('/api/history', { method: 'POST', body: JSON.stringify(body) })
-      toast('Barang dicatat DIKIRIM — belum masuk stock real. Klik "Tandai Diterima" saat barang tiba.', 'ok')
-      setFormOpen(false)
-      setFBarcode('')
-      setFQty('1')
-      setFNote('')
-      setSizePick(null)
-      load(true)
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
-      const parsed = (e as { payload?: { needSize?: boolean; artikel?: string; sizeCode?: string; sizes?: SizeRow[]; message?: string } }).payload
-      if (parsed?.needSize && parsed.sizes) {
-        setSizePick({ artikel: parsed.artikel || fBarcode.slice(0, 9), sizeCode: parsed.sizeCode, sizes: parsed.sizes })
-      } else {
-        toast(msg, 'err')
-      }
-    } finally {
-      setSaving(false)
-    }
-  }, [fBarcode, fQty, fNote, load, toast])
-
   const rows = data?.perArtikel || []
-  const pending = data?.pending || []
   const s = data?.summary
   const p = data?.patokan
   const tot = rows.reduce((a, r) => ({ masuk: a.masuk + r.masuk, keluar: a.keluar + r.keluar, jual: a.jual + r.jual, net: a.net + r.net }), { masuk: 0, keluar: 0, jual: 0, net: 0 })
@@ -111,9 +49,6 @@ export default function HistoryPage() {
         <div className="flex gap-2 shrink-0">
           <Button variant="secondary" size="sm" onClick={() => load(true)}>
             <Icon name="refresh" className="w-4 h-4" /> <span className="hidden sm:inline">Refresh</span>
-          </Button>
-          <Button size="sm" onClick={() => { setFormOpen(true); setTimeout(() => fBarcodeRef.current?.focus(), 100) }}>
-            <Icon name="plus" className="w-4 h-4" /> Barang Dikirim
           </Button>
         </div>
       </div>
@@ -221,51 +156,8 @@ export default function HistoryPage() {
         </Card>
       )}
 
-      {/* menunggu diterima — ringkas, hanya kalau ada */}
-      {pending.length > 0 && (
-        <Card>
-          <CardHeader title={`Menunggu Diterima (${pending.length})`} desc="masih dalam perjalanan — klik Diterima saat barang tiba" />
-          <div className="overflow-x-auto scrollbar-thin">
-            <table className="w-full text-sm min-w-[560px]">
-              <thead>
-                <tr className="text-left text-[11px] uppercase tracking-wide text-zinc-400 border-b border-white/8">
-                  <th className="px-4 py-2 font-semibold">Jenis</th>
-                  <th className="px-2 py-2 font-semibold">Artikel</th>
-                  <th className="px-2 py-2 font-semibold text-center">Size</th>
-                  <th className="px-2 py-2 font-semibold text-right">Qty</th>
-                  <th className="px-2 py-2 font-semibold hidden sm:table-cell">Dikirim</th>
-                  <th className="px-2 py-2 text-right">Aksi</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/8">
-                {pending.map((h: HistEntry) => (
-                  <tr key={h.id} className="hover:bg-white/5 bg-amber-500/[0.04]">
-                    <td className="px-4 py-2"><Badge tone={h.type === 'MASUK' ? 'green' : 'amber'}>{h.type === 'MASUK' ? 'MASUK' : 'KELUAR'}</Badge></td>
-                    <td className="px-2 py-2 font-mono font-semibold text-zinc-100 whitespace-nowrap" title={h.ref || ''}>{h.artikel}</td>
-                    <td className="px-2 py-2 text-center"><Badge tone="red">{h.sizeLabel || '-'}</Badge></td>
-                    <td className="px-2 py-2 text-right font-extrabold text-zinc-100">{angka(h.qty)}</td>
-                    <td className="px-2 py-2 text-[11px] text-zinc-400 whitespace-nowrap hidden sm:table-cell">{tanggalID(h.date)} · {jam(h.ts)}</td>
-                    <td className="px-2 py-2 text-right whitespace-nowrap">
-                      <Button size="sm" variant="primary" onClick={() => markReceived(h.id)}>
-                        <Icon name="check" className="w-3.5 h-3.5" /> Diterima
-                      </Button>
-                      {(h.reason === 'SHIPMENT' || h.reason === 'MANUAL') && (
-                        <button
-                          className="text-zinc-400 hover:text-rose-400 p-1.5 ml-1"
-                          title="Hapus entri (belum masuk stock real)"
-                          onClick={() => removeEntry(h.id)}
-                        >
-                          <Icon name="x" className="w-4 h-4" />
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      )}
+      {/* menunggu diterima — DIHAPUS: panel & flow shipment tidak dipakai lagi;
+          barang masuk cukup lewat Scan / upload Excel masuk (langsung masuk Stock Real) */}
 
       {/* tabel ringkasan per artikel */}
       <Card>
@@ -323,59 +215,6 @@ export default function HistoryPage() {
           </div>
         )}
       </Card>
-      {/* modal form shipment */}
-      <Modal open={formOpen} onClose={() => { setFormOpen(false); setSizePick(null) }} title="Catat Barang Dikirim dari Prinsipal">
-        <div className="p-4 space-y-3">
-          <p className="text-xs text-zinc-400 leading-5">
-            Catat barang yang <b>baru dikirim dari prinsipal/DC</b> supaya kelihatan di daftar <b>Menunggu Diterima</b>.
-            Barang belum dihitung di Stock Real. Saat barang tiba di toko, klik <b>Diterima</b> — barulah barang
-            masuk ke <b>Stock Real Pop Up</b> dan tercatat sebagai barang masuk pada tanggal itu.
-          </p>
-          {!sizePick ? (
-            <>
-              <div>
-                <label className="text-xs font-semibold text-zinc-300 block mb-1">Barcode (11 digit) / Artikel (9 digit)</label>
-                <Input ref={fBarcodeRef} value={fBarcode} onChange={(e) => setFBarcode(e.target.value)} placeholder="contoh 12007261213" className="font-mono" autoComplete="off" />
-              </div>
-              <div>
-                <label className="text-xs font-semibold text-zinc-300 block mb-1">Qty (pcs)</label>
-                <Input type="number" min={1} value={fQty} onChange={(e) => setFQty(e.target.value)} />
-              </div>
-              <div>
-                <label className="text-xs font-semibold text-zinc-300 block mb-1">Catatan / No. Resi (opsional)</label>
-                <Input value={fNote} onChange={(e) => setFNote(e.target.value)} placeholder="mis. SJ-20261208-001" />
-              </div>
-              <div className="flex justify-end gap-2">
-                <Button variant="secondary" onClick={() => setFormOpen(false)}>Batal</Button>
-                <Button onClick={() => submitShipment()} disabled={saving || !fBarcode.trim()}>
-                  <Icon name="plus" className="w-4 h-4" /> {saving ? 'Menyimpan…' : 'Catat Dikirim'}
-                </Button>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="rounded-xl bg-white/5 p-3 text-sm">
-                <div className="font-bold text-zinc-100">{sizePick.artikel}</div>
-                <div className="text-xs text-zinc-400 mt-1">
-                  {sizePick.sizeCode ? `Kode size "${sizePick.sizeCode}" tidak dikenal — pilih ukuran:` : 'Barcode hanya berisi artikel — pilih ukuran:'}
-                </div>
-              </div>
-              <div className="grid grid-cols-4 sm:grid-cols-5 gap-2">
-                {sizePick.sizes.map((sz) => (
-                  <button
-                    key={sz.code}
-                    onClick={() => submitShipment(sz.code)}
-                    disabled={saving}
-                    className="rounded-xl border border-white/20 bg-white/8 hover:bg-red-600 hover:text-white hover:border-red-600 px-2 py-2.5 text-sm font-bold transition-colors"
-                  >
-                    {sz.label}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
-      </Modal>
     </div>
   )
 }
